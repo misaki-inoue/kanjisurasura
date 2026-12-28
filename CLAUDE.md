@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Repository layout
 
 - `kanji-app/`: the app. It's a phone-first Vite + vanilla JS SPA for practising handwritten kanji by 漢検 level. It runs locally only, with no server or accounts.
-- `infra/`: Terraform for the AWS site hosting (S3, CloudFront, Route 53). The user runs `terraform apply`; agents only run the offline checks in `infra/README.md`.
+- `infra/`: Terraform for the AWS site hosting (S3, CloudFront, Route 53) and the GitHub Actions deploy role. The user runs `terraform apply`; agents only run the offline checks in `infra/README.md`.
 - `mockup-brainstorm/`, `product-brainstorm/`: planning output from the repo's own skills. `product-brainstorm/kanjisurasura-aws-spa/report.md` is the current roadmap: move to AWS (S3 + CloudFront, then FastAPI + PostgreSQL on EC2), add Google sign-in, sync progress across devices, and add a hiragana/katakana stage. Read it before starting work in that direction.
 - `.claude/`: project skills (`ship-feature`, `review-fix-loop`, `review-gate`, `mockup-brainstorm`, `product-brainstorm`), the `feature-implementer` subagent, and hooks. `ship-feature` and `product-brainstorm` read from and write to Linear.
 
@@ -54,7 +54,10 @@ The app is a local-only mockup for now. The real app builds on this frontend cod
 
 ## Deployment
 
-Every push to `main` triggers `.github/workflows/deploy.yml`, which builds `kanji-app` on Node 24 (`npm ci && npm run build`) and deploys `kanji-app/dist` to GitHub Pages.
+Every push to `main` triggers two deploys:
+
+- `.github/workflows/ci.yml` builds `kanji-app` with `--base=/`, uploads it to S3 and invalidates CloudFront for `https://kanjisurasura.com`, then smoke-tests the live site. It uses the `prod` GitHub environment and an OIDC role, with no stored AWS keys. It runs only when the repository variable `AWS_DEPLOY_ENABLED` is `true`. Setup is in `infra/README.md`.
+- `.github/workflows/deploy.yml` builds with relative URLs and deploys to GitHub Pages. MIS-6 will turn it into a redirect.
 
 ## House rules enforced by hooks
 
