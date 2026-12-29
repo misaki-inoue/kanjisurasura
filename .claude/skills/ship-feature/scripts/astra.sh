@@ -33,10 +33,12 @@ fi
 
 sensitive=$(find "$workdir" \( -name node_modules -o -name .git \) -prune -o \
   \( -type f -o -type l \) \( \
-  -name '.env' -o -name '.env.*' ! -name '.env.example' \
-  -o -name '*.tfvars' -o -name '*.tfstate' -o -name '*.tfstate.*' \
-  -o -name '*.pem' -o -name '*.key' -o -name '*.p12' -o -name 'id_rsa*' -o -name 'id_ed25519*' \
-  -o -name 'credentials.json' \
+  -iname '.env' -o -iname '.env.*' ! -iname '.env.example' \
+  -o -iname '*.tfvars' -o -iname '*.tfstate' -o -iname '*.tfstate.*' -o -iname '*.tfplan' \
+  -o -iname '*.pem' -o -iname '*.key' -o -iname '*.p12' -o -iname '*.pfx' -o -iname '*.jks' -o -iname '*.keystore' \
+  -o -iname 'id_rsa*' -o -iname 'id_dsa*' -o -iname 'id_ecdsa*' -o -iname 'id_ed25519*' \
+  -o -iname 'credentials*.json' -o -iname 'service-account*.json' -o -iname 'settings.local.json' \
+  -o -iname '.npmrc' -o -iname '.netrc' -o -iname '.pypirc' \
   \) -print)
 if [ -n "$sensitive" ]; then
   echo "astra.sh: not started, because these files could be sent to OpenAI:" >&2
