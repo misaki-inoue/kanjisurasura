@@ -25,6 +25,7 @@ if [ ! -d "$workdir" ]; then
   echo "astra.sh: no such working dir: $workdir" >&2
   exit 2
 fi
+workdir=$(cd "$workdir" && pwd -P)
 
 if [ ! -w "$(dirname "$output")" ]; then
   echo "astra.sh: can't write to the folder of $output" >&2
@@ -37,7 +38,7 @@ sensitive=$(find "$workdir" \( -name node_modules -o -name .git \) -prune -o \
   -o -iname '*.tfvars' -o -iname '*.tfstate' -o -iname '*.tfstate.*' -o -iname '*.tfplan' \
   -o -iname '*.pem' -o -iname '*.key' -o -iname '*.p12' -o -iname '*.pfx' -o -iname '*.jks' -o -iname '*.keystore' \
   -o -iname 'id_rsa*' -o -iname 'id_dsa*' -o -iname 'id_ecdsa*' -o -iname 'id_ed25519*' \
-  -o -iname 'credentials*.json' -o -iname 'service-account*.json' -o -iname 'settings.local.json' \
+  -o -iname 'credentials*.json' -o -iname 'service-account*.json' -o -iname 'service_account*.json' -o -iname 'serviceaccount*.json' -o -iname 'settings.local.json' \
   -o -iname '.npmrc' -o -iname '.netrc' -o -iname '.pypirc' \
   \) -print)
 if [ -n "$sensitive" ]; then
