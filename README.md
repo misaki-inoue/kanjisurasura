@@ -14,6 +14,8 @@ A phone-first web app for practicing handwritten kanji by 漢検 (Kanji Kentei) 
 
 https://misaki-inoue.github.io/kanjisurasura/ (open it on your phone). Every push to `main` redeploys it through GitHub Actions (`.github/workflows/deploy.yml`).
 
+The AWS deployment serves the same app at https://kanjisurasura.com. CI publishes it on every push to `main` once the setup in [`infra/README.md`](infra/README.md) is done.
+
 ## Run locally
 
 ```bash
