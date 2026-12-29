@@ -40,9 +40,10 @@ bash $TOOLS/skills/ship-feature/scripts/astra.sh <read-only|workspace-write> <wo
 
 - Write the prompt to a file in `NOTES` first. Run the script with Bash `run_in_background`; it can take longer than a foreground command allows.
 - The output file gets Astra's final message, so the prompt must ask for the whole document as the final message, not for a file to be written.
-- The sandbox has no network and can't write inside `.git`. Astra can't use `gh`, Linear or write to `NOTES`; do those parts yourself. `workspace-write` lets it run builds. Compare `git status --short` before and after, and tell the user if tracked files changed.
+- Codex doesn't load `CLAUDE.md`. Start every prompt with "Read CLAUDE.md in the working directory first and follow its rules. Read only files tracked by git, plus the files named in this prompt."
+- The sandbox has no network and can't write inside `.git` or outside the working dir. Astra can't use `gh`, Linear or write to `NOTES`; do those parts yourself. `workspace-write` lets it run builds. Compare `git status --short` before and after, and tell the user if tracked files changed.
 - Each run is a new session. For a follow-up, run it again with the earlier output's path and the feedback in the prompt.
-- The prompt and the code Astra reads go to OpenAI. Before each run, check the prompt and the notes files it points to (`spec.md` is verbatim) for secrets and personal data. If they contain any, use the Opus fallback below instead.
+- The prompt and the code Astra reads go to OpenAI. Before each run, check the prompt and the notes files it points to (`spec.md` is verbatim) for secrets and personal data, and check `git status --short --ignored` in the working dir for ignored sensitive files (`.env*`, `*.tfvars`, `*.tfstate`, keys). If there are any, use the Opus fallback below instead.
 
 If the script exits non-zero (Codex missing, signed out or out of quota), or the material can't be shared with OpenAI, use an Opus subagent with the original prompt, tell the user, and say in the final report which stages ran on Opus instead.
 
@@ -89,7 +90,7 @@ Take the Definition of Done from the issue's `Done when` list. Take the `Review`
 
 ## Stage 2: Plan (Opus or Astra)
 
-Start one `general-purpose` subagent with `model: "opus"`, in the foreground. Keep its agent ID: you'll send it follow-ups if the plan needs changes. In critical mode, run Astra instead (see Running Astra) with `read-only`, the repository as working dir and `<NOTES>/brief.md` as output file; in the prompt, replace "Write <NOTES>/brief.md with these sections" with "Your final message is saved as brief.md. Make it the full document, with these sections", and drop the last line about returning a summary.
+Start one `general-purpose` subagent with `model: "opus"`, in the foreground. Keep its agent ID: you'll send it follow-ups if the plan needs changes. In critical mode, run Astra instead (see Running Astra) with `read-only` and `<NOTES>/brief.md` as output file. The working dir is a temporary clean checkout, so uncommitted and ignored files aren't sent: `git worktree add --detach <temporary dir> origin/<default>`, removed with `git worktree remove <temporary dir>` afterwards. Use it as the Repository path; in the prompt, replace "Write <NOTES>/brief.md with these sections" with "Your final message is saved as brief.md. Make it the full document, with these sections", and drop the last line about returning a summary.
 
 ```
 You are the planner for a feature. A Sonnet model will implement your plan one step

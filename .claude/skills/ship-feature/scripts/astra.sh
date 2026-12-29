@@ -27,7 +27,7 @@ trap 'rm -f "$partial" "$log"' EXIT
 
 status=0
 codex exec --model "$model" --effort "$effort" --sandbox "$sandbox" \
-  --cd "$workdir" --skip-git-repo-check --ignore-user-config --ephemeral --web-search disabled \
+  --cd "$workdir" --skip-git-repo-check --ignore-user-config --ignore-rules --ephemeral --web-search disabled \
   --output-last-message "$partial" - >"$log" 2>&1 || status=$?
 
 if [ "$status" -ne 0 ] || [ ! -s "$partial" ]; then
