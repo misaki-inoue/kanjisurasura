@@ -1,6 +1,6 @@
 ---
 name: product-brainstorm
-description: Brainstorm a product idea end to end. Asks clarifying questions about the goal, has several Opus subagents draft at least three different implementation plans, has Sonnet subagents look up current prices for the services each plan uses, has an evaluator (Fable for important decisions, Opus for quick ideas) compare the plans (pros/cons, cost analysis, effort estimates), and has a Sonnet subagent write the final recommendation report. Use this whenever the user wants to brainstorm, explore, scope or compare ways to build a product, app, feature or service ("I have an idea for…", "how could we build…", "what are our options for…", "help me think through this product"), even if they don't say "brainstorm". For a quick, time-boxed mockup or prototype, use mockup-brainstorm instead.
+description: Brainstorm a product idea end to end. Asks clarifying questions about the goal, has several Opus subagents draft at least three different implementation plans, has Sonnet subagents look up current prices for the services each plan uses, has an evaluator (Astra for important decisions, Opus for quick ideas) compare the plans (pros/cons, cost analysis, effort estimates), and has a Sonnet subagent write the final recommendation report. Use this whenever the user wants to brainstorm, explore, scope or compare ways to build a product, app, feature or service ("I have an idea for…", "how could we build…", "what are our options for…", "help me think through this product"), even if they don't say "brainstorm". For a quick, time-boxed mockup or prototype, use mockup-brainstorm instead.
 ---
 
 # Product Brainstorm
@@ -12,7 +12,7 @@ This skill takes a rough product idea through five stages, plus an optional sixt
 | 1. Clarify the goal | You (main agent) + the user | `brief.md` |
 | 2. Draft implementation plans | ≥3 **Opus** subagents, in parallel | `plan-1.md`, `plan-2.md`, `plan-3.md`, … |
 | 3. Look up prices | 1 **Sonnet** subagent per plan, in parallel | `pricing-1.md`, `pricing-2.md`, … |
-| 4. Evaluate the plans | 1 **Fable** subagent (full mode) or **Opus** subagent (lite mode) | `analysis.md` |
+| 4. Evaluate the plans | 1 **Astra** run through the Codex CLI (full mode) or **Opus** subagent (lite mode) | `analysis.md` |
 | 5. Write the final report | 1 **Sonnet** subagent | `report.md` |
 | 6. Publish to Linear (optional, after the user picks a plan) | You | a Linear project, milestones and issues |
 
@@ -35,7 +35,7 @@ Each later stage depends on a clear brief. Vague goals produce three plans that 
    - **Priorities**: which matters most among speed, cost, quality and scalability, and how much risk the user accepts
    - **Stakes**: whether this is a quick exploration or a decision that matters (real money, time or a commitment depends on it). This sets the mode:
      - **Lite**: quick, low-stakes ideas. Opus runs the evaluation.
-     - **Full**: decisions that matter. Fable runs the evaluation.
+     - **Full**: decisions that matter. Astra runs the evaluation.
 
      If the user doesn't say, use **full** when the brief mentions real budget, a launch, investors or a team commitment. Otherwise use **lite**. Tell the user which mode you picked and that they can switch.
 3. Write `brief.md` with these sections: Problem, Goal & success metrics, Target users, Constraints, Scope / non-goals, Priorities, Mode (lite/full), Open assumptions. List any assumptions you made so the later stages and the user can see them.
@@ -112,14 +112,16 @@ Reply with just the file path and the total estimated monthly running cost.
 
 If a pricing agent fails, start it again once. If it still fails, continue without it and tell the evaluator that plan's prices are unverified.
 
-## Stage 4: Evaluate the plans (Fable or Opus)
+## Stage 4: Evaluate the plans (Astra or Opus)
 
-Start a single subagent with `subagent_type: "general-purpose"`. Comparing the plans requires seeing all of them together, which is why this is one agent and not one per plan. Choose the model from the mode in the brief:
+Start a single evaluator. Comparing the plans requires seeing all of them together, which is why this is one agent and not one per plan. Choose the model from the mode in the brief:
 
-- **Full mode**: `model: "fable"`. Fable is the strongest model at finding risks the planners missed and at weighing trade-offs, which matters most when a real decision depends on the result.
-- **Lite mode**: `model: "opus"`. Opus does this well and costs about half as much as Fable.
+- **Full mode**: Astra, an OpenAI model, through the Codex CLI. It didn't write the plans and comes from a different model family than the Opus planners, so it gives a more independent opinion. Write the prompt below to a new temporary file outside the repository (it contains absolute paths, which the leak scan blocks), replacing "Write <abs path>/analysis.md with" with "Your final message is saved as analysis.md. Make it the full document, with" and dropping the closing request for a file path and summary. Then run this from the repository root with Bash `run_in_background`:
+  `bash .claude/skills/ship-feature/scripts/astra.sh read-only <abs path> <abs path>/analysis.md < <temporary prompt file>`
+  The brief, plans and prices go to OpenAI, so check them for secrets and personal data first. If they contain any, use the Opus subagent from lite mode instead.
+- **Lite mode**: a subagent with `subagent_type: "general-purpose"` and `model: "opus"`.
 
-If the Fable agent fails or isn't available, run it again with `model: "opus"`, and say in the final summary that Opus did the evaluation.
+If the script exits non-zero, use the Opus subagent with the original prompt, and say in the final summary that Opus did the evaluation.
 
 ```
 You are a critical product strategist and cost estimator. Read:

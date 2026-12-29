@@ -12,7 +12,7 @@ Reviews a branch, fixes what's real, and repeats until the review comes back cle
 | Reviewer | the `code-review` skill |
 | Triage (is each finding real?) | you if you're running on Opus or Fable; otherwise a `general-purpose` subagent with `model: "opus"` |
 | Fixer | `feature-implementer` subagent (Sonnet); Opus if Sonnet fails the same fix twice |
-| Gate | `review-gate` skill: Opus, or Fable in critical mode |
+| Gate | `review-gate` skill: Opus, or Astra in critical mode |
 
 ## Inputs
 
@@ -76,7 +76,7 @@ Stop looping when the round found no new important findings, the max round count
 
 ## Gate
 
-Run the `review-gate` skill with the base, worktree, DoD, build/test commands, `TOOLS`, mode, PR number and `<notes>/review-log.md`. The gate agent posts its report and the review findings as a PR comment.
+Run the `review-gate` skill with the base, worktree, DoD, build/test commands, `TOOLS`, mode, PR number and `<notes>/review-log.md`. The gate's report and the review findings are posted as a PR comment.
 
 - **PASS**: done.
 - **FAIL** with rounds left: treat its blocking items as Fix findings (they've already been judged, so skip triage), do one more round, and run the gate again. Run the gate at most twice.

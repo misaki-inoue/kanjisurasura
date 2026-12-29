@@ -1,6 +1,6 @@
 ---
 name: ship-feature
-description: Ship a feature end to end, from a Linear issue to a reviewed pull request with passing CI. Linear is the project tracker: reads the issue (or a markdown file, Google Doc or pasted text), keeps the issue's status, comments and PR link up to date, has an Opus or Fable planner write the plan, checks in with the user only where scope, plan or definition of done is unclear or a trade-off needs a human decision, creates a feature branch in a new git worktree, opens a draft PR, has Sonnet implementers write the code step by step (no code comments allowed), commits each step after a comment check and leak scan, runs a security review before every push, runs the review-fix-loop and review-gate skills, keeps the PR body up to date, and watches CI until it passes. Use this whenever the user wants a feature, ticket, issue or spec implemented and turned into a PR ("ship this", "implement this ticket", "build the feature in spec.md", "take MIS-12 and open a PR", a Linear issue link or identifier plus "do it"), even if they don't say "ship". For brainstorming how to build something, use product-brainstorm or mockup-brainstorm instead.
+description: Ship a feature end to end, from a Linear issue to a reviewed pull request with passing CI. Linear is the project tracker: reads the issue (or a markdown file, Google Doc or pasted text), keeps the issue's status, comments and PR link up to date, has an Opus or Astra planner write the plan, checks in with the user only where scope, plan or definition of done is unclear or a trade-off needs a human decision, creates a feature branch in a new git worktree, opens a draft PR, has Sonnet implementers write the code step by step (no code comments allowed), commits each step after a comment check and leak scan, runs a security review before every push, runs the review-fix-loop and review-gate skills, keeps the PR body up to date, and watches CI until it passes. Use this whenever the user wants a feature, ticket, issue or spec implemented and turned into a PR ("ship this", "implement this ticket", "build the feature in spec.md", "take MIS-12 and open a PR", a Linear issue link or identifier plus "do it"), even if they don't say "ship". For brainstorming how to build something, use product-brainstorm or mockup-brainstorm instead.
 ---
 
 # Ship Feature
@@ -13,24 +13,38 @@ Linear is the source of truth for what to build and what state it is in. GitHub 
 |---|---|---|---|
 | 0 | Preflight | you | repo facts, tool paths, Linear access |
 | 1 | Read the issue | you | `spec.md` |
-| 2 | Plan | **Opus** planner (**Fable** in critical mode) | `brief.md`: scope, DoD, step plan, open questions |
+| 2 | Plan | **Opus** planner (**Astra** in critical mode) | `brief.md`: scope, DoD, step plan, open questions |
 | 3 | Check in with the user (only if needed) | you | agreed brief |
 | 4 | Worktree + feature branch; issue to In Progress | you | `feat/<slug>` in its own worktree |
 | 5 | Draft PR; link it on the issue | **Sonnet** writes the body, you check it | draft PR |
 | 6 | Implement in steps | **Sonnet** `feature-implementer`, one per step | one checked commit per step |
 | 7 | Update the PR body | **Sonnet** | what was built, how to test |
-| 8 | Review → fix loop + gate | `review-fix-loop` skill (Sonnet fixes, **Opus/Fable** gate) | `review-log.md`, `gate.md` |
+| 8 | Review → fix loop + gate | `review-fix-loop` skill (Sonnet fixes, **Opus/Astra** gate) | `review-log.md`, `gate.md` |
 | 9 | Update the PR body | **Sonnet** | review results |
 | 10 | CI | you; **Sonnet** reads failure logs | green checks |
 
 ## Modes
 
 - **Standard** (default): Opus plans and runs the gate.
-- **Critical**: Fable plans and runs the gate. Use this when the change touches auth, payments, permissions, personal data, data migrations or a public API; when the plan is large (more than about 8 steps); or when the user asks. Tell the user which mode you picked and that they can switch.
+- **Critical**: Astra plans and runs the gate. Use this when the change touches auth, payments, permissions, personal data, data migrations or a public API; when the plan is large (more than about 8 steps); or when the user asks. Tell the user which mode you picked and that they can switch.
 
-Pass the model with the Agent tool's `model` parameter (`"opus"`, `"fable"`, `"sonnet"`). The `feature-implementer` agent is already set to Sonnet.
+Pass the model with the Agent tool's `model` parameter (`"opus"`, `"sonnet"`). The `feature-implementer` agent is already set to Sonnet.
 
-If Fable is unavailable (for example, out of credits), use Opus for the planner and the gate, tell the user, and say in the final report which stages ran on Opus instead.
+### Running Astra
+
+Astra is an OpenAI model, so the Agent tool can't start it. Run it through the Codex CLI with the helper script:
+
+```bash
+bash $TOOLS/skills/ship-feature/scripts/astra.sh <read-only|workspace-write> <working dir> <output file> < <prompt file>
+```
+
+- Write the prompt to a file in `NOTES` first. Run the script with Bash `run_in_background`; it can take longer than a foreground command allows.
+- The output file gets Astra's final message, so the prompt must ask for the whole document as the final message, not for a file to be written.
+- The sandbox has no network and can't write inside `.git`. Astra can't use `gh`, Linear or write to `NOTES`; do those parts yourself. `workspace-write` lets it run builds. Compare `git status --short` before and after, and tell the user if tracked files changed.
+- Each run is a new session. For a follow-up, run it again with the earlier output's path and the feedback in the prompt.
+- The prompt and the code Astra reads go to OpenAI. Before each run, check the prompt and the notes files it points to (`spec.md` is verbatim) for secrets and personal data. If they contain any, use the Opus fallback below instead.
+
+If the script exits non-zero (Codex missing, signed out or out of quota), or the material can't be shared with OpenAI, use an Opus subagent with the original prompt, tell the user, and say in the final report which stages ran on Opus instead.
 
 ## Ground rules
 
@@ -73,9 +87,9 @@ Choose `<slug>` as the lower-case issue identifier plus a short title, e.g. `mis
 
 Take the Definition of Done from the issue's `Done when` list. Take the `Review` line (C4 element, e2e test) as a requirement: the PR must include or update that e2e test, and the PR body must name the C4 element.
 
-## Stage 2: Plan (Opus or Fable)
+## Stage 2: Plan (Opus or Astra)
 
-Start one `general-purpose` subagent with `model: "opus"` (`"fable"` in critical mode), in the foreground. Keep its agent ID: you'll send it follow-ups if the plan needs changes.
+Start one `general-purpose` subagent with `model: "opus"`, in the foreground. Keep its agent ID: you'll send it follow-ups if the plan needs changes. In critical mode, run Astra instead (see Running Astra) with `read-only`, the repository as working dir and `<NOTES>/brief.md` as output file; in the prompt, replace "Write <NOTES>/brief.md with these sections" with "Your final message is saved as brief.md. Make it the full document, with these sections", and drop the last line about returning a summary.
 
 ```
 You are the planner for a feature. A Sonnet model will implement your plan one step
@@ -114,7 +128,7 @@ Read `brief.md` yourself. Send it back to the planner if any step is too vague f
 
 Ask when the planner listed open questions, the spec is ambiguous in a way that changes what gets built, a decision belongs to a human (UX, a new dependency, schema or data changes, breaking an API, security or privacy), there's no DoD from the spec, or the work is too big for one PR or much bigger than the issue's estimate (propose a split; if the user agrees, create the parts as sub-issues in Linear with `save_issue` and `parentId`, and ship the first one).
 
-Use `AskUserQuestion`: 1–4 questions per call, concrete options, the recommended one first and labeled "(Recommended)", each question understandable on its own. One round, two at most. If the answers change the plan, send them to the planner (`SendMessage` to its agent ID) to revise `brief.md`.
+Use `AskUserQuestion`: 1–4 questions per call, concrete options, the recommended one first and labeled "(Recommended)", each question understandable on its own. One round, two at most. If the answers change the plan, send them to the planner (`SendMessage` to its agent ID, or a new Astra run in critical mode) to revise `brief.md`.
 
 If nothing needs a decision, don't ask. Show a 3–6 line summary (goal, DoD, number of steps, mode, key assumptions) and continue.
 
@@ -182,14 +196,14 @@ Have a `general-purpose` subagent with `model: "sonnet"` update `$NOTES/pr-body.
 
 ## Stage 8: Review → fix loop with a gate
 
-Run the `review-fix-loop` skill with the base (`origin/<default>`), the worktree path, the DoD, the build/test commands, `NOTES`, `TOOLS` and the mode. It reviews, triages, has Sonnet apply the fixes, commits them after the checks, and ends with the `review-gate` skill (Opus, or Fable in critical mode). Then push through the push protocol.
+Run the `review-fix-loop` skill with the base (`origin/<default>`), the worktree path, the DoD, the build/test commands, `NOTES`, `TOOLS` and the mode. It reviews, triages, has Sonnet apply the fixes, commits them after the checks, and ends with the `review-gate` skill (Opus, or Astra in critical mode). Then push through the push protocol.
 
 - Gate **PASS**: continue.
 - Gate **FAIL** after the last round, or **NEEDS-HUMAN**: show the user the blocking items from `gate.md` and ask how to proceed.
 
 ## Stage 9: Update the PR body again
 
-Same as stage 7, with a Review section that is only a summary, in a few lines: rounds run, counts of findings fixed and dismissed, the gate verdict with the short SHA it checked, a link to the gate's PR comment, and the security review result. The details (check table, evidence, each finding and dismissal reason) stay in that comment, which the gate agent posts itself. If commits were added after the SHA it checked, say so.
+Same as stage 7, with a Review section that is only a summary, in a few lines: rounds run, counts of findings fixed and dismissed, the gate verdict with the short SHA it checked, a link to the gate's PR comment, and the security review result. The details (check table, evidence, each finding and dismissal reason) stay in that comment, which is posted when the gate runs. If commits were added after the SHA it checked, say so.
 
 Findings that are real but out of scope (and anything the plan deferred) go to Linear, not into this PR. List them for the user and, with their OK, create each with `save_issue` in the same project and milestone (or none, if unclear), with the PR as the source.
 
