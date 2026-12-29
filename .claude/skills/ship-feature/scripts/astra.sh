@@ -21,13 +21,37 @@ if ! command -v codex >/dev/null 2>&1; then
   exit 127
 fi
 
+if [ ! -d "$workdir" ]; then
+  echo "astra.sh: no such working dir: $workdir" >&2
+  exit 2
+fi
+
+if [ ! -w "$(dirname "$output")" ]; then
+  echo "astra.sh: can't write to the folder of $output" >&2
+  exit 2
+fi
+
+sensitive=$(find "$workdir" \( -name node_modules -o -name .git \) -prune -o \
+  \( -type f -o -type l \) \( \
+  -name '.env' -o -name '.env.*' ! -name '.env.example' \
+  -o -name '*.tfvars' -o -name '*.tfstate' -o -name '*.tfstate.*' \
+  -o -name '*.pem' -o -name '*.key' -o -name '*.p12' -o -name 'id_rsa*' -o -name 'id_ed25519*' \
+  -o -name 'credentials.json' \
+  \) -print)
+if [ -n "$sensitive" ]; then
+  echo "astra.sh: not started, because these files could be sent to OpenAI:" >&2
+  echo "$sensitive" >&2
+  exit 3
+fi
+
 partial=$(mktemp)
 log=$(mktemp)
 trap 'rm -f "$partial" "$log"' EXIT
 
 status=0
 codex exec --model "$model" --effort "$effort" --sandbox "$sandbox" \
-  --cd "$workdir" --skip-git-repo-check --ignore-user-config --ignore-rules --ephemeral --web-search disabled \
+  --cd "$workdir" --skip-git-repo-check --ignore-user-config --ignore-rules --ephemeral \
+  --web-search disabled --disable apps --disable plugins \
   --output-last-message "$partial" - >"$log" 2>&1 || status=$?
 
 if [ "$status" -ne 0 ] || [ ! -s "$partial" ]; then
