@@ -1,3 +1,4 @@
+import socket
 import subprocess
 import time
 import urllib.error
@@ -8,15 +9,13 @@ from pathlib import Path
 import pytest
 
 APP_DIR = Path(__file__).resolve().parents[2] / "kanji-app"
-PREVIEW_URL = "http://127.0.0.1:4173"
-PREVIEW_COMMAND = [
-    "node_modules/.bin/vite",
-    "preview",
-    "--host=127.0.0.1",
-    "--port=4173",
-    "--strictPort",
-]
 STARTUP_SECONDS = 30
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
 
 
 def wait_until_ready(server: subprocess.Popen[bytes], url: str) -> None:
@@ -39,10 +38,19 @@ def base_url(base_url: str | None) -> Iterator[str]:
         return
     if not (APP_DIR / "dist" / "index.html").is_file():
         pytest.fail("kanji-app/dist is missing: run npm ci and npm run build first")
-    server = subprocess.Popen(PREVIEW_COMMAND, cwd=APP_DIR)
+    port = free_port()
+    url = f"http://127.0.0.1:{port}"
+    command = [
+        "node_modules/.bin/vite",
+        "preview",
+        "--host=127.0.0.1",
+        f"--port={port}",
+        "--strictPort",
+    ]
+    server = subprocess.Popen(command, cwd=APP_DIR)
     try:
-        wait_until_ready(server, PREVIEW_URL)
-        yield PREVIEW_URL
+        wait_until_ready(server, url)
+        yield url
     finally:
         server.terminate()
         server.wait(timeout=10)
