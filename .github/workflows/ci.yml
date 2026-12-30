@@ -219,6 +219,8 @@ jobs:
     environment:
       name: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
       url: ${{ vars.SITE_URL }}
+    outputs:
+      site_url: ${{ vars.SITE_URL }}
     concurrency:
       group: deploy-site-${{ github.ref_name }}
       cancel-in-progress: false
@@ -270,3 +272,32 @@ jobs:
           curl -fsSI --connect-timeout 5 --max-time 10 "$SITE_URL/" | grep -i '^cache-control: no-cache'
           curl -fsSI --connect-timeout 5 --max-time 10 "$SITE_URL$asset" | grep -i '^cache-control: public, max-age=31536000, immutable'
           curl -fsS --connect-timeout 5 --max-time 10 "$SITE_URL/strokes/%E4%B8%80.json" | cmp - "dist/strokes/一.json"
+
+  e2e-live:
+    name: E2E (deployed site)
+    needs: deploy-site
+    if: ${{ !cancelled() && needs.deploy-site.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: e2e
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: e2e/uv.lock
+      - run: uv sync --frozen
+      - run: uv run playwright install --with-deps --only-shell chromium
+      - name: Run the suite against the deployed URL
+        env:
+          SITE_URL: ${{ needs.deploy-site.outputs.site_url }}
+        run: uv run pytest --base-url "${SITE_URL:?deploy-site returned no SITE_URL}"
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-live-results
+          path: e2e/test-results
+          if-no-files-found: ignore
+          retention-days: 7
