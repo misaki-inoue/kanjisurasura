@@ -232,3 +232,79 @@ terraform fmt -check -recursive
 terraform validate
 terraform test
 ```
+
+## Codex review and PR approval
+
+### How it works
+
+Codex reviews a pull request and posts a summary comment. The `Codex PR approval` workflow runs from `main` when that comment is created or edited. If Codex finished with no findings for the current commit, `github-actions[bot]` approves that commit. You still merge by hand.
+
+It never approves drafts, forks, pull requests that do not target `main`, or changes to `.github/`, any `AGENTS.md` or any `AGENTS.override.md`.
+
+### Before merging this feature
+
+1. In [Codex](https://chatgpt.com/codex), connect this repository under the code review settings.
+2. Turn on automatic reviews for it.
+3. Wait for a finished, clean review on a pull request, then print the comment:
+
+```bash
+gh api repos/{owner}/{repo}/issues/<pr number>/comments --jq '.[] | select(.user.login == "chatgpt-codex-connector[bot]") | {login: .user.login, id: .user.id, type: .user.type, app: .performed_via_github_app.slug, body}'
+```
+
+It must show:
+
+- `login` `chatgpt-codex-connector[bot]`, `id` `199175422`, `type` `Bot` and `app` `chatgpt-codex-connector`.
+- A `body` whose first line is `<!-- codex-pull-request-review-summary -->`.
+- A second line `<!-- codex-review-state:v1 {...} -->`, with `codex-review-state` nowhere else in the body.
+
+The JSON in the second line must hold exactly these fields, with the full commit SHA:
+
+```json
+{
+  "code_review": { "commit_sha": "<sha>", "has_any_findings": false, "has_unresolved_findings": false, "status": "completed" },
+  "security_review": { "commit_sha": null, "has_any_findings": null, "has_unresolved_findings": null, "status": null }
+}
+```
+
+If anything differs, do not merge. The workflow would skip every review. Update `.github/scripts/codex-approval.cjs` and its tests first.
+
+This pull request changes protected paths, so merge it with your ruleset bypass after reading the diff. Then check that `Deploy site (prod)` in the `CI` workflow is green.
+
+### After merging: settings
+
+- [ ] Settings > Actions > General > Workflow permissions: keep **Read repository contents and packages permissions**.
+- [ ] Same section: turn on **Allow GitHub Actions to create and approve pull requests**. Only do this after the merge.
+- [ ] Settings > Actions > General > Approval for running fork pull request workflows from contributors: **Require approval for all external contributors**.
+- [ ] Settings > Rules > Rulesets > the `main` ruleset > Require a pull request before merging: **Required approvals** is 1.
+- [ ] Same rule: turn on **Dismiss stale pull request approvals when new commits are pushed**.
+- [ ] Same rule > Allowed merge methods: **Squash** only.
+- [ ] Same ruleset > Require status checks to pass: add `detect`, `Site (Vite build + tests)` and `c4`. Do not add `comment`, the API jobs or the shellcheck job. They do not run on every pull request.
+- [ ] Same ruleset > Bypass list: keep your bypass.
+- [ ] Settings > General > Pull Requests: **Allow auto-merge** is off.
+
+The **Allow GitHub Actions** setting covers the whole repository. Any workflow with `pull-requests: write` can then approve, so give write access only to people you trust and read every workflow change.
+
+### After merging: live tests
+
+It is not confirmed that an approval from `github-actions[bot]` counts toward the ruleset. On the first clean pull request, check that the merge box shows the approval requirement as met without using your bypass. If the bot's review appears but does not count, stop, keep using your bypass, and plan a small GitHub App to submit the approval instead.
+
+- [ ] **Clean change.** Open a small pull request outside the protected paths, such as a docs fix. Expect one approval from `github-actions[bot]` for the latest commit.
+- [ ] **New push.** Push a second commit. The approval must be dismissed. Comment `@codex review` and expect a new approval for the new commit. The C4 comment must be updated in place, with working viewer links.
+- [ ] **Normal merge.** Wait for the required checks, then squash merge without the bypass.
+- [ ] **Planted bug.** In a separate pull request, break progress saving, for example by making `save()` in `kanji-app/src/main.js` drop the current progress. Keep the build passing. Codex must report it and no approval must appear. **Close it. Never merge it**, because `main` deploys to production.
+- [ ] **Protected path.** Change `AGENTS.md` in another pull request. Even with a clean review, no approval must appear. Close it.
+- [ ] **Re-run.** Re-run a `Codex PR approval` run that approved. No second approval must appear.
+
+Note the pull request numbers, commit SHAs and results. A skipped run alone does not show that Codex found the planted bug, so read its review.
+
+### Day to day
+
+- After you push to a reviewed pull request, comment `@codex review`.
+- The bot never approves protected-path pull requests. Read the diff, then merge with your bypass. Keep the bypass for these and for emergencies.
+- An approval already given is not withdrawn if a later Codex review of the same commit finds something. Read the latest review before you merge, and dismiss the approval if needed. The bot will not approve that commit again.
+
+### If it stops working
+
+Open the `Codex PR approval` run under Actions. Its log gives the outcome, a reason such as `invalid-state`, `stale-head` or `protected-path`, and the commit SHA. `invalid-state` is normal while Codex is still reviewing or when it found something. A run can also show as skipped, when the comment is not a Codex summary on a pull request.
+
+If Codex changes its comment format or the workflow misbehaves, disable it under Actions > Codex PR approval > **...** > Disable workflow. Merge with your bypass after reading the diff. Do not loosen the parser or remove required checks to get unstuck. Disabling the workflow does not revoke approvals already given, so check open pull requests before you merge them.
