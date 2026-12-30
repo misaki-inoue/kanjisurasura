@@ -1,0 +1,40 @@
+name: Codex PR approval
+
+on:
+  issue_comment:
+    types: [created, edited]
+
+permissions: {}
+
+jobs:
+  approve:
+    if: >-
+      github.event.issue.pull_request
+      && github.event.repository.default_branch == 'main'
+      && github.event.comment.user.id == 199175422
+      && github.event.sender.id == 199175422
+      && contains(github.event.comment.body, '<!-- codex-pull-request-review-summary -->')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    concurrency:
+      group: codex-approval-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: .github/scripts/codex-approval.cjs
+          sparse-checkout-cone-mode: false
+      - name: Approve a clean Codex review
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          script: |
+            const { run } = require('./.github/scripts/codex-approval.cjs');
+            const { outcome, reason, sha } = await run({ github, context });
+            const log = { approved: core.notice, withdrawn: core.warning }[outcome] ?? core.info;
+            log(`${outcome}: ${reason}${sha ? ` ${sha}` : ''}`);

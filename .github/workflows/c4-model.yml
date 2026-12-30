@@ -11,7 +11,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 concurrency:
   group: c4-${{ github.event.pull_request.number || github.ref }}
@@ -21,11 +20,15 @@ jobs:
   c4:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      viewer-id: ${{ steps.viewer.outputs.artifact-id }}
+      static-id: ${{ steps.static.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v7
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - name: Test the generator
@@ -36,14 +39,14 @@ jobs:
         run: node architecture/build.mjs --base "$BASE"
       - name: Upload interactive viewer
         id: viewer
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           path: architecture/out/c4.html
           archive: false
           retention-days: 14
       - name: Upload static layer viewers
         id: static
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: c4-static-layers
           path: architecture/out/static
@@ -61,18 +64,75 @@ jobs:
             echo "[Interactive viewer (download, then open)]($VIEWER_URL) · [Static layers (zip)]($STATIC_URL) · [Run]($RUN_URL)"
           } > architecture/out/report.md
           cat architecture/out/report.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Comment on the pull request
+      - name: Upload the report for the pull request comment
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/github-script@v9
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: c4-comment-summary
+          path: architecture/out/summary.md
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  comment:
+    needs: c4
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: c4-comment-summary
+          path: ${{ runner.temp }}/c4-comment-summary
+      - name: Comment on the pull request
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          SUMMARY_DIR: ${{ runner.temp }}/c4-comment-summary
+          VIEWER_ID: ${{ needs.c4.outputs.viewer-id }}
+          STATIC_ID: ${{ needs.c4.outputs.static-id }}
         with:
           script: |
             const fs = require('fs');
+            const path = require('path');
             const marker = '<!-- c4-model-report -->';
-            let body = fs.readFileSync('architecture/out/report.md', 'utf8');
-            if (body.length > 60000) body = body.slice(0, 60000) + '\n\n…truncated, see the workflow summary.';
+            const maxSummaryBytes = 256 * 1024;
+            const maxBodyLength = 60000;
+
+            const readSummary = (dir) => {
+              const entries = fs.readdirSync(dir);
+              if (entries.length !== 1 || entries[0] !== 'summary.md') throw new Error('unexpected artifact contents');
+              const file = path.join(dir, 'summary.md');
+              const stat = fs.lstatSync(file);
+              if (!stat.isFile() || stat.size > maxSummaryBytes) throw new Error('invalid summary file');
+              const text = fs.readFileSync(file, 'utf8');
+              if (text.includes(marker)) throw new Error('unexpected report marker');
+              return text.replace(/@/g, '@\u200b');
+            };
+
+            const fit = (text, room) => {
+              if (text.length <= room) return text;
+              const notice = '\n\n…truncated, see the workflow summary.';
+              const closingFence = '\n```';
+              const cut = text.slice(0, room - notice.length - closingFence.length);
+              const fenceIsOpen = (cut.match(/^```/gm) || []).length % 2 === 1;
+              return cut + (fenceIsOpen ? closingFence : '') + notice;
+            };
+
             const { owner, repo } = context.repo;
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const artifactUrl = (id) => {
+              if (!/^[0-9]+$/.test(id)) throw new Error('invalid artifact id');
+              return `${runUrl}/artifacts/${id}`;
+            };
+
+            const footer = `\n\n[Interactive viewer (download, then open)](${artifactUrl(process.env.VIEWER_ID)}) · [Static layers (zip)](${artifactUrl(process.env.STATIC_ID)}) · [Run](${runUrl})`;
+            const summary = readSummary(process.env.SUMMARY_DIR);
+            const body = `${marker}\n${fit(summary, maxBodyLength - marker.length - 1 - footer.length)}${footer}`;
+
             const issue_number = context.payload.pull_request.number;
-            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
-            const existing = comments.find((c) => c.user && c.user.type === 'Bot' && c.body && c.body.includes(marker));
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const existing = comments.find((c) => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(marker));
             if (existing) await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
             else await github.rest.issues.createComment({ owner, repo, issue_number, body });
