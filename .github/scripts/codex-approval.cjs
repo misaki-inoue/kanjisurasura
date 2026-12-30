@@ -21,7 +21,8 @@ const FULL_REVIEW_REQUEST = /^@codex review$/i;
 const LISTED_FILE_LIMIT = 3000;
 const STATE_MARKER = 'codex-review-state';
 const SUMMARY_MARKER = 'codex-pull-request-review-summary';
-const DISMISSAL_MESSAGE = 'Dismissed because the pull request head changed during approval.';
+const HEAD_MOVED_MESSAGE = 'Dismissed because the pull request head changed during approval.';
+const UNEXPECTED_REVIEW_MESSAGE = 'Dismissed because GitHub recorded an unexpected approval.';
 const SUMMARY_HEADER = /^<!-- codex-pull-request-review-summary -->\r?\n<!-- codex-review-state:v1 (\{[^\r\n]*\}) -->\r?\n/;
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
 
@@ -185,12 +186,12 @@ async function checkLiveState({ github, context }, { sha, pullNumber, commentId 
   return { pull, reviews: history.reviews };
 }
 
-function assertApprovalRecorded(review, sha) {
-  const isUnexpected =
+function isUnexpectedReview(review, sha) {
+  return (
     (review.state && review.state !== 'APPROVED') ||
     (review.commit_id && review.commit_id !== sha) ||
-    (review.user && (review.user.login !== APPROVER.login || review.user.type !== APPROVER.type));
-  if (isUnexpected) throw new Error('unexpected-review-response');
+    (review.user && (review.user.login !== APPROVER.login || review.user.type !== APPROVER.type))
+  );
 }
 
 function skipped(reason, sha = null) {
@@ -200,7 +201,7 @@ function skipped(reason, sha = null) {
 async function dismissIfHeadMoved({ github }, request, review, sha) {
   const { data: pull } = await github.rest.pulls.get(request);
   if (pull.head.sha === sha) return false;
-  await github.rest.pulls.dismissReview({ ...request, review_id: review.id, message: DISMISSAL_MESSAGE });
+  await github.rest.pulls.dismissReview({ ...request, review_id: review.id, message: HEAD_MOVED_MESSAGE });
   return true;
 }
 
@@ -228,7 +229,10 @@ async function run({ github, context }) {
     commit_id: sha,
     body: `Approved after a clean Codex review of commit ${sha}.`
   });
-  assertApprovalRecorded(review, sha);
+  if (isUnexpectedReview(review, sha)) {
+    await github.rest.pulls.dismissReview({ ...request, review_id: review.id, message: UNEXPECTED_REVIEW_MESSAGE });
+    throw new Error('unexpected-review-response');
+  }
   if (await dismissIfHeadMoved({ github }, request, review, sha)) return skipped('head-moved', sha);
   return { outcome: 'approved', reason: 'clean-review', sha };
 }

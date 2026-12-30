@@ -571,11 +571,14 @@ test('attempts a failed approval only once', async () => {
   assert.equal(github.callsTo('createReview').length, 1);
 });
 
-test('fails when the recorded review is not the expected approval', async () => {
+test('dismisses and fails when the recorded review is not the expected approval', async () => {
   for (const overrides of [{ state: 'COMMENTED' }, { commit_id: OTHER_SHA }, { user: HUMAN }]) {
-    const github = fakeGithub({ created: approvalReview(overrides) });
+    const github = fakeGithub({ created: approvalReview({ id: 501, ...overrides }) });
     await assert.rejects(run({ github, context: contextFor() }), { message: 'unexpected-review-response' });
     assert.equal(github.callsTo('createReview').length, 1);
+    assert.deepEqual(github.callsTo('dismissReview'), [
+      { ...REPO, pull_number: 7, review_id: 501, message: 'Dismissed because GitHub recorded an unexpected approval.' }
+    ]);
   }
 });
 

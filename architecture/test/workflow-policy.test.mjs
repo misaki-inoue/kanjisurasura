@@ -99,10 +99,10 @@ test('limits approval permissions and serializes runs per pull request', () => {
   assert.match(approvalJob(), /^    permissions:\n      contents: read\n      issues: read\n      pull-requests: write\n    steps:$/m);
 });
 
-test('checks out only the approval module from the default branch commit', () => {
+test('checks out only the approval module from the current main', () => {
   const job = approvalJob();
   assert.equal(job.match(/actions\/checkout@/g).length, 1);
-  assert.match(job, /actions\/checkout@[0-9a-f]{40}\n        with:\n          ref: \$\{\{ github\.sha \}\}\n          persist-credentials: false\n          sparse-checkout: \.github\/scripts\/codex-approval\.cjs\n          sparse-checkout-cone-mode: false\n/);
+  assert.match(job, /actions\/checkout@[0-9a-f]{40}\n        with:\n          ref: main\n          persist-credentials: false\n          sparse-checkout: \.github\/scripts\/codex-approval\.cjs\n          sparse-checkout-cone-mode: false\n/);
   assert.doesNotMatch(job, /pull_request\.head|head\.sha|head_ref|refs\/pull/);
 });
 
