@@ -93,7 +93,7 @@ function splitSections(text) {
 function workflowInfo(text) {
   const name = /^name:\s*(.+)$/m.exec(text)?.[1]?.trim().replace(/^['"]|['"]$/g, '');
   const onBlock = /^on:\s*([\s\S]*?)(?=^\S)/m.exec(text)?.[1] ?? '';
-  const triggers = unique([...onBlock.matchAll(/\b(push|pull_request|pull_request_target|workflow_dispatch|schedule|release|workflow_call)\b/g)].map((m) => m[1]));
+  const triggers = unique([...onBlock.matchAll(/\b(push|pull_request|pull_request_target|workflow_dispatch|schedule|release|workflow_call|issue_comment)\b/g)].map((m) => m[1]));
   const jobsBlock = /^jobs:\s*\n([\s\S]*)$/m.exec(text)?.[1] ?? '';
   const jobs = [...jobsBlock.matchAll(/^ {2}([\w-]+):\s*$/gm)].map((m) => m[1]);
   return { name, triggers, jobs };

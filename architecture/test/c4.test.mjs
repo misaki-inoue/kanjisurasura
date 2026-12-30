@@ -43,6 +43,7 @@ function fixture(mainText = MAIN) {
   writeFileSync(join(root, 'app/src/data.js'), 'export const ITEMS = [1];\n');
   writeFileSync(join(root, 'app/src/style.css'), 'body{}\n');
   writeFileSync(join(root, '.github/workflows/ci.yml'), 'name: CI\non:\n  push:\njobs:\n  build:\n    runs-on: x\n    steps:\n      - run: npm run build\n');
+  writeFileSync(join(root, '.github/workflows/codex-approval.yml'), 'name: Codex PR approval\non:\n  issue_comment:\n    types: [created, edited]\njobs:\n  approve:\n    runs-on: x\n');
   return root;
 }
 
@@ -58,6 +59,18 @@ test('extracts containers, sections and relationships', () => {
     assert.ok(keys.includes('spa/rendering>spa/state'));
     assert.ok(keys.includes('ci/ci>build/script-build'));
     assert.ok(keys.includes('user>spa'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('models a comment-triggered workflow as a CI component', () => {
+  const root = fixture();
+  try {
+    const approval = extract(root, config).elements.find((e) => e.id === 'ci/codex-approval');
+    assert.equal(approval.parent, 'ci');
+    assert.match(approval.desc, /^On issue_comment\./);
+    assert.ok(approval.facts.includes('job approve'));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -25,8 +25,10 @@ test('grants no workflow write access to repository contents', () => {
   assert.deepEqual(offenders, []);
 });
 
-const c4Workflow = workflows.find(({ name }) => name === 'c4-model.yml').text;
-const jobBlock = (id) => c4Workflow.match(new RegExp(`^  ${id}:\\n(?:(?: {4}.*)?\\n)+`, 'm'))?.[0] ?? '';
+const workflowText = (file) => workflows.find(({ name }) => name === file).text;
+const jobIn = (text, id) => text.match(new RegExp(`^  ${id}:\\n(?:(?: {4}.*)?\\n)+`, 'm'))?.[0] ?? '';
+const c4Workflow = workflowText('c4-model.yml');
+const jobBlock = (id) => jobIn(c4Workflow, id);
 const sameRepositoryPullRequest =
   "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository";
 
@@ -56,4 +58,58 @@ test('keeps repository code out of the commenting job', () => {
 test('hands the report over through the c4-comment-summary artifact', () => {
   assert.match(jobBlock('c4'), /name: c4-comment-summary\n\s+path: architecture\/out\/summary\.md\n/);
   assert.match(jobBlock('comment'), /actions\/download-artifact@[0-9a-f]{40}\n\s+with:\n\s+name: c4-comment-summary\n/);
+});
+
+test('grants pull request write access to the approval workflow only', () => {
+  const writers = workflows
+    .filter(({ text }) => /\bpull-requests["']?\s*:\s*["']?write\b|\bwrite-all\b/.test(text))
+    .map(({ name }) => name);
+  assert.deepEqual(writers, ['codex-approval.yml']);
+});
+
+test('uses no pull_request_target trigger', () => {
+  const offenders = workflows.filter(({ text }) => text.includes('pull_request_target')).map(({ name }) => name);
+  assert.deepEqual(offenders, []);
+});
+
+const approvalWorkflow = () => workflowText('codex-approval.yml');
+const approvalJob = () => jobIn(approvalWorkflow(), 'approve');
+const approvalScript = () => approvalJob().slice(approvalJob().indexOf('script: |'));
+
+test('runs approval only for created or edited issue comments', () => {
+  assert.match(approvalWorkflow(), /^on:\n  issue_comment:\n    types: \[created, edited\]\n\n/m);
+  assert.deepEqual(approvalWorkflow().match(/^  [\w-]+:$/gm), ['  issue_comment:', '  approve:']);
+});
+
+test('starts approval only for a Codex summary on a pull request', () => {
+  const guard = approvalJob().match(/^    if: >-\n((?: {6}.*\n)+)/m)?.[1].trim().split(/\s*\n\s*&& /);
+  assert.deepEqual(guard, [
+    'github.event.issue.pull_request',
+    "github.event.repository.default_branch == 'main'",
+    'github.event.comment.user.id == 199175422',
+    'github.event.sender.id == 199175422',
+    "contains(github.event.comment.body, '<!-- codex-pull-request-review-summary -->')"
+  ]);
+});
+
+test('limits approval permissions and serializes runs per pull request', () => {
+  assert.match(approvalWorkflow(), /^permissions: \{\}\n/m);
+  assert.doesNotMatch(approvalWorkflow(), /^concurrency:/m);
+  assert.match(approvalJob(), /^    concurrency:\n      group: codex-approval-\$\{\{ github\.event\.issue\.number \}\}\n      cancel-in-progress: false\n/m);
+  assert.match(approvalJob(), /^    permissions:\n      contents: read\n      issues: read\n      pull-requests: write\n    steps:$/m);
+});
+
+test('checks out only the approval module from the default branch commit', () => {
+  const job = approvalJob();
+  assert.equal(job.match(/actions\/checkout@/g).length, 1);
+  assert.match(job, /actions\/checkout@[0-9a-f]{40}\n        with:\n          ref: \$\{\{ github\.sha \}\}\n          persist-credentials: false\n          sparse-checkout: \.github\/scripts\/codex-approval\.cjs\n          sparse-checkout-cone-mode: false\n/);
+  assert.doesNotMatch(job, /pull_request\.head|head\.sha|head_ref|refs\/pull/);
+});
+
+test('runs nothing but the trusted module in the approval job', () => {
+  const job = approvalJob();
+  assert.deepEqual(job.match(/(?<=uses: )[^@\s]+/g), ['actions/checkout', 'actions/github-script']);
+  assert.doesNotMatch(job, /^\s*(?:-\s+)?run:|\bnpm\b|architecture\/|download-artifact/m);
+  assert.deepEqual(approvalScript().match(/require\([^)]*\)/g), ["require('./.github/scripts/codex-approval.cjs')"]);
+  assert.doesNotMatch(approvalScript(), /\$\{\{|context\.payload|\beval\b|\bFunction\(|child_process|\bimport\b/);
 });
