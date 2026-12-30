@@ -1,7 +1,7 @@
 # Brief: kanji-by-hand → AWS-hosted SPA with accounts
 
 ## Problem
-`kanji-by-hand` (repo: /Users/hiyumi2001/Projects/kanji-by-hand) is a phone-first web app mockup for practicing handwritten kanji by 漢検 level. Today it is a local-only Vite + vanilla JS SPA (~900 lines in `kanji-app/src/main.js`, data in `src/data.js`), deployed as static files to GitHub Pages. All progress (XP, streak, daily quota, mastered kanji, the "wrong"/review list, today's set) lives in browser `localStorage` under the key `kbh:v1`, so it is lost when switching devices or clearing the browser, and there are no accounts.
+`kanji-by-hand` (this repository) is a phone-first web app mockup for practicing handwritten kanji by 漢検 level. Today it is a local-only Vite + vanilla JS SPA (~900 lines in `kanji-app/src/main.js`, data in `src/data.js`), deployed as static files to GitHub Pages. All progress (XP, streak, daily quota, mastered kanji, the "wrong"/review list, today's set) lives in browser `localStorage` under the key `kbh:v1`, so it is lost when switching devices or clearing the browser, and there are no accounts.
 
 Current features: stroke-order diagrams and one-stroke-at-a-time tracing (stroke data from `hanzi-writer-data-jp@0.0.1`, copied to `public/strokes/*.json` at build time), XP/confetti/streak/daily goal, a two-part memory test (multiple-choice, then write-from-memory with self-grading), a persistent review list for missed kanji, and a JP/EN toggle. Only 10級 (80 grade-1 kanji) is unlocked.
 
