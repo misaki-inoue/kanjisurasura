@@ -251,7 +251,7 @@ Other changes in `.claude/`, such as skills, can be approved.
 
 The review must be a full one. To ask for it, comment exactly `@codex review`. Any other wording that asks for a review, such as `@codex review for typos`, blocks the bot. Deleting or editing that comment does not unblock it. Open a new pull request, or use your bypass.
 
-The bot never approves a pull request from which any comment was deleted. It also never approves one where a comment that ever mentioned `@codex` was edited. Unrelated edits are fine.
+The bot never approves a pull request from which any comment was deleted. GitHub isn't confirmed to record the deletion of inline comments, so test that below. The bot also never approves a pull request where a comment that ever mentioned `@codex` was edited. Unrelated edits are fine.
 
 A pull request whose base branch was changed is never approved. Open a new pull request, or use your bypass.
 
@@ -308,7 +308,7 @@ It is not confirmed that an approval from `github-actions[bot]` counts toward th
 - [ ] **Planted bug.** In a separate pull request, break progress saving, for example by making `save()` in `kanji-app/src/main.js` drop the current progress. Keep the build passing. Codex must report it and no approval must appear. **Close it. Never merge it**, because `main` deploys to production.
 - [ ] **Protected path.** Change `AGENTS.md` in another pull request. Even with a clean review, no approval must appear. Close it.
 - [ ] **Re-run.** Re-run a `Codex PR approval` run that approved. No second approval must appear.
-- [ ] **Deleted request.** On a test pull request, comment `@codex review for typos`, then delete the comment. After the next clean review, the bot must refuse with `deleted-comment`. If it approves, disable the workflow.
+- [ ] **Deleted request.** On a test pull request, comment `@codex review for typos`, then delete the comment. After the next clean review, the bot must refuse with `deleted-comment`. Repeat on another test pull request with an inline comment on the diff. If it approves either one, disable the workflow.
 - [ ] **Edited request.** On another test pull request, post the same comment, then edit it to unrelated text. Expect `edited-request` after the next clean review. If it approves, disable the workflow.
 - [ ] **Withdrawal.** It is not confirmed that the bot may dismiss its own approval under this ruleset. You can't easily force this, so check the first `withdrawn` run: the approval must show as dismissed. If the run fails with a permission error, dismiss the approval by hand and disable the workflow.
 
@@ -332,6 +332,6 @@ Open the `Codex PR approval` run under Actions. Its log gives the outcome, a rea
 - `conflicting-review`: another Codex result for the same commit is not clean, or a Codex summary can't be read. For a finding, read it, push a fix, then comment `@codex review`. A new push does not clear an unreadable summary, so open a new pull request or use your bypass.
 - `withdrawn`: the pull request changed or couldn't be checked during approval, so the approval was dismissed. The bot won't approve that commit again, so push a new commit and comment `@codex review`, or use your bypass.
 
-If a run fails with an error, check the pull request for an approval from `github-actions[bot]`. Dismiss it unless you have checked it, because the bot may have been unable to confirm it.
+If a run fails, times out or is cancelled, check the pull request for an approval from `github-actions[bot]`. Dismiss it unless you have checked it, because the bot may have been unable to confirm it.
 
 If Codex changes its comment format or the workflow misbehaves, disable it under Actions > Codex PR approval > **...** > Disable workflow. Merge with your bypass after reading the diff. Do not loosen the parser or remove required checks to get unstuck. Disabling the workflow does not revoke approvals already given, so check open pull requests before you merge them.

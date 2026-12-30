@@ -30,6 +30,7 @@ const EDIT_QUERY_BATCH_SIZE = 100;
 const EDIT_HISTORY_QUERY = `query($ids: [ID!]!) {
   nodes(ids: $ids) { ... on Comment { id userContentEdits(first: 100) { totalCount nodes { diff } } } }
 }`;
+const APPROVAL_TIMEOUT_MS = 20000;
 const APPROVAL_LOOKUP_ATTEMPTS = 3;
 const APPROVAL_LOOKUP_DELAY_MS = 5000;
 
@@ -289,7 +290,8 @@ async function submitApproval(clients, event, knownReviews, wait) {
       pull_number: pullNumber,
       event: 'APPROVE',
       commit_id: sha,
-      body: `Approved after a clean Codex review of commit ${sha}.`
+      body: `Approved after a clean Codex review of commit ${sha}.`,
+      request: { signal: AbortSignal.timeout(APPROVAL_TIMEOUT_MS) }
     });
     return [review];
   } catch (submissionError) {

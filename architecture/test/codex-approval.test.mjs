@@ -171,9 +171,16 @@ test('approves a clean review of the current head with exact arguments', async (
     const github = fakeGithub();
     const result = await run({ github, context: contextFor({ payload: { action } }) });
     assert.deepEqual(result, { outcome: 'approved', reason: 'clean-review', sha: SHA });
-    assert.deepEqual(github.callsTo('createReview'), [
-      { ...REPO, pull_number: 7, event: 'APPROVE', commit_id: SHA, body: `Approved after a clean Codex review of commit ${SHA}.` }
-    ]);
+    assert.equal(github.callsTo('createReview').length, 1);
+    const { request, ...submitted } = github.callsTo('createReview')[0];
+    assert.ok(request.signal instanceof AbortSignal);
+    assert.deepEqual(submitted, {
+      ...REPO,
+      pull_number: 7,
+      event: 'APPROVE',
+      commit_id: SHA,
+      body: `Approved after a clean Codex review of commit ${SHA}.`
+    });
     assert.deepEqual(github.callsTo('getComment')[0], { ...REPO, comment_id: 99 });
     const liveState = ['listEvents', 'listComments', 'listReviews', 'listReviewComments', 'getComment', 'get'];
     assert.deepEqual(
@@ -821,6 +828,24 @@ test('keeps a recorded approval whose response was lost, found on any attempt', 
       assert.equal(github.callsTo('dismissReview').length, 0);
     });
   }
+});
+
+test('stops waiting for a stalled approval request and finds the recorded approval', async (t) => {
+  const timeout = new AbortController();
+  const createTimeout = t.mock.method(AbortSignal, 'timeout', () => timeout.signal);
+  const github = fakeGithub({ recorded: [approvalReview({ id: 777 })], afterApproval: { pull: openPull({ draft: true }) } });
+  const submit = github.rest.pulls.createReview;
+  github.rest.pulls.createReview = async (params) => {
+    await submit(params);
+    return new Promise((_, reject) => {
+      params.request.signal.addEventListener('abort', () => reject(params.request.signal.reason));
+      setImmediate(() => timeout.abort());
+    });
+  };
+  const result = await run({ github, context: contextFor(), wait: async () => {} });
+  assert.deepEqual(result, { outcome: 'withdrawn', reason: 'ineligible-pr', sha: SHA });
+  assert.deepEqual(createTimeout.mock.calls[0].arguments, [20000]);
+  assert.deepEqual(dismissedIds(github), [777]);
 });
 
 test('finds a recorded approval on the second page of reviews', async () => {
