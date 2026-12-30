@@ -206,6 +206,7 @@ gh variable set AWS_DEPLOY_ENABLED --body true
 - `curl -I https://kanjisurasura-site.s3.ap-northeast-1.amazonaws.com/index.html` gives `403`, so the site bucket is private.
 - `terraform plan` says "No changes".
 - After a push to `main`, `Deploy site (prod)` in the `CI` workflow is green, including its smoke test.
+- `E2E (deployed site)` in the same run is green too.
 - The CloudFront console shows the distribution on pay-as-you-go, not a flat-rate plan.
 
 ## If something goes wrong

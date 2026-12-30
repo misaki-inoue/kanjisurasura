@@ -5,6 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Repository layout
 
 - `kanji-app/`: the app. It's a phone-first Vite + vanilla JS SPA for practising handwritten kanji by 漢検 level. It runs locally only, with no server or accounts.
+- `e2e/`: end-to-end tests (pytest-playwright) for the built preview and the deployed site.
+- `pages-redirect/`: the static page on GitHub Pages that redirects to `https://kanjisurasura.com`.
 - `infra/`: Terraform for the AWS site hosting (S3, CloudFront, Route 53) and the GitHub Actions deploy role. The user runs `terraform apply`; agents only run the offline checks in `infra/README.md`.
 - `mockup-brainstorm/`, `product-brainstorm/`: planning output from the repo's own skills. `product-brainstorm/kanjisurasura-aws-spa/report.md` is the current roadmap: move to AWS (S3 + CloudFront, then FastAPI + PostgreSQL on EC2), add Google sign-in, sync progress across devices, and add a hiragana/katakana stage. Read it before starting work in that direction.
 - `.claude/`: project skills (`ship-feature`, `review-fix-loop`, `review-gate`, `mockup-brainstorm`, `product-brainstorm`), the `feature-implementer` subagent, and hooks. `ship-feature` and `product-brainstorm` read from and write to Linear. Their critical and full modes run GPT-6.3 Astra through the Codex CLI (`ship-feature/scripts/astra.sh`), with Opus as the fallback.
@@ -32,7 +34,7 @@ npm run preview   # serves the production build at /
 npm run strokes   # only copies stroke JSON into public/strokes/
 ```
 
-The project has no test suite, linter or formatter. To check a change, run `npm run build` and try the app in the browser's phone emulation.
+The app has no unit tests, linter or formatter. To check a change, run `npm run build` and try the app in the browser's phone emulation. A user-visible change adds or updates a test in `e2e/tests/`. Those tests run in CI only. To check them locally, run `uv run pytest --collect-only` from `e2e/`.
 
 ## Frontend language
 
@@ -54,10 +56,10 @@ The app is a local-only mockup for now. The real app builds on this frontend cod
 
 ## Deployment
 
-Every push to `main` triggers two deploys:
+There are two deploy workflows, both triggered by pushes to `main`:
 
-- `.github/workflows/ci.yml` builds `kanji-app` with `--base=/`, uploads it to S3 and invalidates CloudFront for `https://kanjisurasura.com`, then smoke-tests the live site. It uses the `prod` GitHub environment and an OIDC role, with no stored AWS keys. It runs only when the repository variable `AWS_DEPLOY_ENABLED` is `true`. Setup is in `infra/README.md`.
-- `.github/workflows/deploy.yml` builds with relative URLs and deploys to GitHub Pages. MIS-6 will turn it into a redirect.
+- `.github/workflows/ci.yml` builds `kanji-app` with `--base=/`, uploads it to S3 and invalidates CloudFront for `https://kanjisurasura.com`, then smoke-tests the live site. Its `e2e` job tests the built preview before the deploy, and `e2e-live` tests the site after it. It uses the `prod` GitHub environment and an OIDC role, with no stored AWS keys. It runs only when the repository variable `AWS_DEPLOY_ENABLED` is `true`. Setup is in `infra/README.md`.
+- `.github/workflows/deploy.yml` publishes `pages-redirect/index.html` to GitHub Pages as the root and 404 page. It runs only when that folder or the workflow changes, or when started by hand.
 
 ## House rules enforced by hooks
 
