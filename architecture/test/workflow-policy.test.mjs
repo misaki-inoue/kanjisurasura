@@ -55,6 +55,14 @@ test('keeps repository code out of the commenting job', () => {
   assert.doesNotMatch(script, /\$\{\{|\beval\b|\bFunction\(|child_process/);
 });
 
+test('runs exactly the download and comment steps in the commenting job', () => {
+  const steps = jobBlock('comment').split(/^    steps:\n/m)[1];
+  assert.equal(steps.match(/^ *- /gm).length, 2);
+  assert.match(steps, /^      - uses: actions\/download-artifact@[0-9a-f]{40}\n[\s\S]*^      - name: Comment on the pull request\n        uses: actions\/github-script@[0-9a-f]{40}\n/m);
+  assert.equal(steps.match(/\buses\b/g).length, 2);
+  assert.equal(steps.match(/\bscript\b["']?\s*:/g).length, 1);
+});
+
 test('calls only the comment endpoints in the commenting job', () => {
   const script = jobBlock('comment').slice(jobBlock('comment').indexOf('script: |'));
   const calls = [...script.matchAll(/github\.(?!paginate\b)[\w.]+/g)].map(([call]) => call);
