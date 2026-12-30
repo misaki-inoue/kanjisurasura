@@ -21,7 +21,7 @@ const FULL_REVIEW_REQUEST = /^@codex review$/i;
 const LISTED_FILE_LIMIT = 3000;
 const STATE_MARKER = 'codex-review-state';
 const SUMMARY_MARKER = 'codex-pull-request-review-summary';
-const HEAD_MOVED_MESSAGE = 'Dismissed because the pull request head changed during approval.';
+const UNCONFIRMED_APPROVAL_MESSAGE = 'Dismissed because the pull request could not be confirmed as eligible after approval.';
 const UNEXPECTED_REVIEW_MESSAGE = 'Dismissed because GitHub recorded an unexpected approval.';
 const SUMMARY_HEADER = /^<!-- codex-pull-request-review-summary -->\r?\n<!-- codex-review-state:v1 (\{[^\r\n]*\}) -->\r?\n/;
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
@@ -198,11 +198,25 @@ function skipped(reason, sha = null) {
   return { outcome: 'skipped', reason, sha };
 }
 
-async function dismissIfHeadMoved({ github }, request, review, sha) {
-  const { data: pull } = await github.rest.pulls.get(request);
-  if (pull.head.sha === sha) return false;
-  await github.rest.pulls.dismissReview({ ...request, review_id: review.id, message: HEAD_MOVED_MESSAGE });
-  return true;
+async function checkLiveStateWithOneRetry(clients, event) {
+  try {
+    return await checkLiveState(clients, event);
+  } catch (originalError) {
+    try {
+      return await checkLiveState(clients, event);
+    } catch {
+      throw originalError;
+    }
+  }
+}
+
+async function findWithdrawalReason(clients, event, dismiss) {
+  const live = await checkLiveStateWithOneRetry(clients, event).catch(async (error) => {
+    await dismiss();
+    throw error;
+  });
+  if (live.reason) await dismiss();
+  return live.reason;
 }
 
 async function run({ github, context }) {
@@ -218,10 +232,9 @@ async function run({ github, context }) {
   if (!isCompleteListing(files, initial.pull.changed_files)) return skipped('incomplete-files', sha);
   if (hasProtectedChanges(files)) return skipped('protected-path', sha);
 
-  if (hasApproval(initial.reviews, sha, APPROVER)) return skipped('already-approved', sha);
-
   const latest = await checkLiveState({ github, context }, event);
   if (latest.reason) return skipped(latest.reason, sha);
+  if (hasApproval(latest.reviews, sha, APPROVER)) return skipped('already-approved', sha);
 
   const { data: review } = await github.rest.pulls.createReview({
     ...request,
@@ -229,11 +242,13 @@ async function run({ github, context }) {
     commit_id: sha,
     body: `Approved after a clean Codex review of commit ${sha}.`
   });
+  const dismiss = (message) => github.rest.pulls.dismissReview({ ...request, review_id: review.id, message });
   if (isUnexpectedReview(review, sha)) {
-    await github.rest.pulls.dismissReview({ ...request, review_id: review.id, message: UNEXPECTED_REVIEW_MESSAGE });
+    await dismiss(UNEXPECTED_REVIEW_MESSAGE);
     throw new Error('unexpected-review-response');
   }
-  if (await dismissIfHeadMoved({ github }, request, review, sha)) return skipped('head-moved', sha);
+  const reason = await findWithdrawalReason({ github, context }, event, () => dismiss(UNCONFIRMED_APPROVAL_MESSAGE));
+  if (reason) return { outcome: 'withdrawn', reason, sha };
   return { outcome: 'approved', reason: 'clean-review', sha };
 }
 

@@ -71,32 +71,40 @@ function fakeGithub({
   laterReviewComments = reviewComments,
   created = approvalReview({ id: 555 }),
   failing,
-  failingFrom = 0
+  failingFrom = 0,
+  failingUntil = Infinity,
+  afterApproval = {}
 } = {}) {
   const calls = [];
+  const errors = [];
+  const approved = () => calls.some((call) => call.name === 'createReview');
+  const changed = (key, otherwise) => (approved() && key in afterApproval ? afterApproval[key] : otherwise);
   const endpoint = (name, respond) => async (params) => {
     const index = calls.filter((call) => call.name === name).length;
     calls.push({ name, params });
-    if (name === failing && index >= failingFrom) throw new Error(`${name} failed`);
+    if (name === failing && index >= failingFrom && index < failingUntil) {
+      errors.push(new Error(`${name} failed`));
+      throw errors.at(-1);
+    }
     return { data: respond(params, index) };
   };
   const slice = (items, { per_page = 30, page = 1 }) => items.slice((page - 1) * per_page, page * per_page);
-  const paged = (name, items, laterItems = items) =>
+  const paged = (name, items, laterItems = items, key) =>
     endpoint(name, (params) => {
       const passes = calls.filter((call) => call.name === name && call.params.page === 1).length;
-      return slice(passes > 1 ? laterItems : items, params);
+      return slice(changed(key, passes > 1 ? laterItems : items), params);
     });
   const rest = {
     issues: {
-      getComment: endpoint('getComment', (_, index) => at(comments, index)),
-      listEvents: paged('listEvents', events, laterEvents),
-      listComments: paged('listComments', issueComments, laterIssueComments)
+      getComment: endpoint('getComment', (_, index) => changed('comment', at(comments, index))),
+      listEvents: paged('listEvents', events, laterEvents, 'events'),
+      listComments: paged('listComments', issueComments, laterIssueComments, 'issueComments')
     },
     pulls: {
-      get: endpoint('get', (_, index) => at(pulls, index)),
+      get: endpoint('get', (_, index) => changed('pull', at(pulls, index))),
       listFiles: paged('listFiles', files),
-      listReviews: paged('listReviews', reviews, laterReviews),
-      listReviewComments: paged('listReviewComments', reviewComments, laterReviewComments),
+      listReviews: paged('listReviews', reviews, laterReviews, 'reviews'),
+      listReviewComments: paged('listReviewComments', reviewComments, laterReviewComments, 'reviewComments'),
       createReview: endpoint('createReview', () => created),
       dismissReview: endpoint('dismissReview', () => ({}))
     }
@@ -110,7 +118,7 @@ function fakeGithub({
     }
   };
   const callsTo = (name) => calls.filter((call) => call.name === name).map((call) => call.params);
-  return { rest, paginate, calls, callsTo };
+  return { rest, paginate, calls, callsTo, errors };
 }
 
 async function assertSkipped(reason, { github: options, context: eventOptions, sha = SHA } = {}) {
@@ -135,7 +143,7 @@ test('approves a clean review of the current head with exact arguments', async (
     const liveState = ['listEvents', 'listComments', 'listReviews', 'listReviewComments', 'getComment', 'get'];
     assert.deepEqual(
       github.calls.map((call) => call.name),
-      [...liveState, 'listFiles', ...liveState, 'createReview', 'get']
+      [...liveState, 'listFiles', ...liveState, 'createReview', ...liveState]
     );
     for (const name of ['listEvents', 'listComments']) {
       assert.deepEqual(github.callsTo(name)[0], { ...REPO, issue_number: 7, per_page: 100, page: 1 });
@@ -389,6 +397,13 @@ test('skips a commit the approver already approved or had dismissed, on any page
   }
 });
 
+test('skips an approval or dismissal that appears only on the second history fetch', async () => {
+  for (const state of ['APPROVED', 'DISMISSED']) {
+    const github = await assertSkipped('already-approved', { github: { laterReviews: [approvalReview({ state })] } });
+    assert.equal(github.callsTo('listReviews').length, 2);
+  }
+});
+
 test('ignores approvals of an earlier commit or by other reviewers', async () => {
   const reviews = [
     approvalReview({ commit_id: OTHER_SHA }),
@@ -582,42 +597,6 @@ test('dismisses and fails when the recorded review is not the expected approval'
   }
 });
 
-const movedPull = () => openPull({ head: { sha: OTHER_SHA, repo: { id: 42 } } });
-
-test('dismisses the new approval when the head moved while approving', async () => {
-  const github = fakeGithub({ pulls: [openPull(), openPull(), movedPull()] });
-  const result = await run({ github, context: contextFor() });
-  assert.deepEqual(result, { outcome: 'skipped', reason: 'head-moved', sha: SHA });
-  assert.equal(github.callsTo('createReview').length, 1);
-  assert.deepEqual(github.callsTo('dismissReview'), [
-    { ...REPO, pull_number: 7, review_id: 555, message: 'Dismissed because the pull request head changed during approval.' }
-  ]);
-  assert.deepEqual(
-    github.calls.slice(-3).map((call) => call.name),
-    ['createReview', 'get', 'dismissReview']
-  );
-  assert.deepEqual(github.callsTo('get').at(-1), { ...REPO, pull_number: 7 });
-});
-
-test('keeps the approval when the head did not move', async () => {
-  const github = fakeGithub();
-  await run({ github, context: contextFor() });
-  assert.equal(github.callsTo('dismissReview').length, 0);
-});
-
-test('fails when the head cannot be read after approving', async () => {
-  const github = fakeGithub({ failing: 'get', failingFrom: 2 });
-  await assert.rejects(run({ github, context: contextFor() }), { message: 'get failed' });
-  assert.equal(github.callsTo('createReview').length, 1);
-  assert.equal(github.callsTo('dismissReview').length, 0);
-});
-
-test('fails when the approval of a moved head cannot be dismissed', async () => {
-  const github = fakeGithub({ pulls: [openPull(), openPull(), movedPull()], failing: 'dismissReview' });
-  await assert.rejects(run({ github, context: contextFor() }), { message: 'dismissReview failed' });
-  assert.equal(github.callsTo('dismissReview').length, 1);
-});
-
 const codexSummary = (body, overrides = {}) => ({ id: 100, user: { ...CODEX }, body, ...overrides });
 const codexReview = (overrides = {}) => ({ state: 'COMMENTED', commit_id: SHA, user: { ...CODEX }, body: '', ...overrides });
 const findingsSummary = summary(stateJson({ has_any_findings: true, has_unresolved_findings: true }));
@@ -682,4 +661,88 @@ test('allows Codex results that do not contradict the clean review', async (t) =
       assert.equal(result.outcome, 'approved');
     });
   }
+});
+
+const APPROVAL_DISMISSAL = {
+  ...REPO,
+  pull_number: 7,
+  review_id: 555,
+  message: 'Dismissed because the pull request could not be confirmed as eligible after approval.'
+};
+
+const changesAfterApproval = {
+  'head moved': ['stale-head', { pull: openPull({ head: { sha: OTHER_SHA, repo: { id: 42 } } }) }],
+  'turned into a draft': ['ineligible-pr', { pull: openPull({ draft: true }) }],
+  retargeted: ['ineligible-pr', { pull: openPull({ base: { ref: 'dev', repo: { id: 42 } } }) }],
+  closed: ['ineligible-pr', { pull: openPull({ state: 'closed' }) }],
+  'base changed': ['base-changed', { events: [{ event: 'base_ref_changed' }] }],
+  'unclean trigger comment': ['invalid-state', { comment: codexComment({ body: findingsSummary }) }],
+  'unclean Codex summary': ['conflicting-review', { issueComments: [codexSummary(findingsSummary)] }],
+  'Codex formal review': ['conflicting-review', { reviews: [codexReview()] }],
+  'focused review request': ['focused-review', { reviewComments: [textEntry('@codex review for typos')] }]
+};
+
+test('withdraws the approval when the pull request changes while approving', async (t) => {
+  for (const [name, [reason, afterApproval]] of Object.entries(changesAfterApproval)) {
+    await t.test(name, async () => {
+      const github = fakeGithub({ afterApproval });
+      const result = await run({ github, context: contextFor() });
+      assert.deepEqual(result, { outcome: 'withdrawn', reason, sha: SHA });
+      assert.equal(github.callsTo('createReview').length, 1);
+      assert.deepEqual(github.callsTo('dismissReview'), [APPROVAL_DISMISSAL]);
+      assert.equal(github.calls.at(-1).name, 'dismissReview');
+    });
+  }
+});
+
+const liveStateReads = ['listEvents', 'listComments', 'listReviews', 'listReviewComments', 'getComment', 'get'];
+const FIRST_READ_AFTER_APPROVAL = 2;
+
+test('keeps the approval when one read fails once after approving', async (t) => {
+  for (const failing of liveStateReads) {
+    await t.test(failing, async () => {
+      const github = fakeGithub({ failing, failingFrom: FIRST_READ_AFTER_APPROVAL, failingUntil: FIRST_READ_AFTER_APPROVAL + 1 });
+      const result = await run({ github, context: contextFor() });
+      assert.deepEqual(result, { outcome: 'approved', reason: 'clean-review', sha: SHA });
+      assert.equal(github.errors.length, 1);
+      assert.equal(github.callsTo('createReview').length, 1);
+      assert.equal(github.callsTo('dismissReview').length, 0);
+    });
+  }
+});
+
+test('dismisses and rejects with the original error when a read fails twice after approving', async (t) => {
+  for (const failing of liveStateReads) {
+    await t.test(failing, async () => {
+      const github = fakeGithub({ failing, failingFrom: FIRST_READ_AFTER_APPROVAL });
+      await assert.rejects(run({ github, context: contextFor() }), (error) => error === github.errors[0]);
+      assert.equal(github.errors.length, 2);
+      assert.equal(github.callsTo('createReview').length, 1);
+      assert.deepEqual(github.callsTo('dismissReview'), [APPROVAL_DISMISSAL]);
+    });
+  }
+});
+
+test('surfaces a failed dismissal without retrying it', async (t) => {
+  const causes = {
+    'after a change': { afterApproval: { pull: openPull({ draft: true }) } },
+    'after an unexpected response': { created: approvalReview({ id: 555, state: 'COMMENTED' }) }
+  };
+  for (const [name, options] of Object.entries(causes)) {
+    await t.test(name, async () => {
+      const github = fakeGithub({ ...options, failing: 'dismissReview' });
+      await assert.rejects(run({ github, context: contextFor() }), { message: 'dismissReview failed' });
+      assert.equal(github.callsTo('dismissReview').length, 1);
+    });
+  }
+  await t.test('after unreadable state', async () => {
+    const github = fakeGithub({ failing: 'dismissReview' });
+    const readPull = github.rest.pulls.get;
+    github.rest.pulls.get = (params) => {
+      if (github.callsTo('createReview').length) throw new Error('get failed');
+      return readPull(params);
+    };
+    await assert.rejects(run({ github, context: contextFor() }), { message: 'dismissReview failed' });
+    assert.equal(github.callsTo('dismissReview').length, 1);
+  });
 });

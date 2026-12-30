@@ -36,5 +36,5 @@ jobs:
           script: |
             const { run } = require('./.github/scripts/codex-approval.cjs');
             const { outcome, reason, sha } = await run({ github, context });
-            const log = outcome === 'approved' ? core.notice : core.info;
+            const log = { approved: core.notice, withdrawn: core.warning }[outcome] ?? core.info;
             log(`${outcome}: ${reason}${sha ? ` ${sha}` : ''}`);
