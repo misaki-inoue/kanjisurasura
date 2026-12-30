@@ -239,7 +239,7 @@ terraform test
 
 Codex reviews a pull request and posts a summary comment. The `Codex PR approval` workflow runs from `main` when that comment is created or edited. If Codex finished with no findings for the current commit, `github-actions[bot]` approves that commit. You still merge by hand.
 
-It never approves drafts, forks, pull requests that do not target `main`, or changes to `.github/`, any `AGENTS.md`, any `AGENTS.override.md` or any `CLAUDE.md`.
+It never approves drafts, forks, pull requests that do not target `main`, or changes to `.github/`, any `AGENTS.md`, any `AGENTS.override.md`, any `CLAUDE.md`, anything in a `.codex` or `.agents` directory, `architecture/test/codex-approval.test.mjs` or `architecture/test/workflow-policy.test.mjs`.
 
 The review must be a full one. To ask for it, comment exactly `@codex review`. Any other wording that asks for a review, such as `@codex review for typos`, blocks the bot until that comment is deleted.
 
@@ -309,10 +309,12 @@ Note the pull request numbers, commit SHAs and results. A skipped run alone does
 
 ### If it stops working
 
-Open the `Codex PR approval` run under Actions. Its log gives the outcome, a reason such as `invalid-state`, `stale-head`, `protected-path`, `focused-review` or `base-changed`, and the commit SHA. `invalid-state` is normal while Codex is still reviewing or when it found something. A run can also show as skipped, when the comment is not a Codex summary on a pull request.
+Open the `Codex PR approval` run under Actions. Its log gives the outcome, a reason such as `invalid-state`, `stale-head`, `protected-path`, `focused-review`, `base-changed`, `conflicting-review` or `head-moved`, and the commit SHA. `invalid-state` is normal while Codex is still reviewing or when it found something. A run can also show as skipped, when the comment is not a Codex summary on a pull request.
 
-- `protected-path`: the pull request changes `.github/`, an `AGENTS.md`, an `AGENTS.override.md` or a `CLAUDE.md`. Merge with your bypass after reading the diff.
+- `protected-path`: the pull request changes `.github/`, an `AGENTS.md`, an `AGENTS.override.md`, a `CLAUDE.md`, a `.codex` or `.agents` directory, `architecture/test/codex-approval.test.mjs` or `architecture/test/workflow-policy.test.mjs`. Merge with your bypass after reading the diff.
 - `focused-review`: a comment, review or inline comment mentions `@codex` and `review` but is not exactly `@codex review`. Delete it (edit it if it is a review summary, which cannot be deleted), then comment `@codex review`.
 - `base-changed`: the base branch was changed. Open a new pull request, or use your bypass.
+- `conflicting-review`: another Codex result is not clean. Read Codex's findings, push a fix, then comment `@codex review`.
+- `head-moved`: a push landed during approval, so the approval was dismissed. Comment `@codex review`.
 
 If Codex changes its comment format or the workflow misbehaves, disable it under Actions > Codex PR approval > **...** > Disable workflow. Merge with your bypass after reading the diff. Do not loosen the parser or remove required checks to get unstuck. Disabling the workflow does not revoke approvals already given, so check open pull requests before you merge them.

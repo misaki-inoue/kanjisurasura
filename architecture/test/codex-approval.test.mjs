@@ -69,7 +69,7 @@ function fakeGithub({
   laterReviews = reviews,
   reviewComments = [],
   laterReviewComments = reviewComments,
-  created = approvalReview(),
+  created = approvalReview({ id: 555 }),
   failing,
   failingFrom = 0
 } = {}) {
@@ -97,7 +97,8 @@ function fakeGithub({
       listFiles: paged('listFiles', files),
       listReviews: paged('listReviews', reviews, laterReviews),
       listReviewComments: paged('listReviewComments', reviewComments, laterReviewComments),
-      createReview: endpoint('createReview', () => created)
+      createReview: endpoint('createReview', () => created),
+      dismissReview: endpoint('dismissReview', () => ({}))
     }
   };
   const paginate = async (method, params) => {
@@ -131,10 +132,10 @@ test('approves a clean review of the current head with exact arguments', async (
       { ...REPO, pull_number: 7, event: 'APPROVE', commit_id: SHA, body: `Approved after a clean Codex review of commit ${SHA}.` }
     ]);
     assert.deepEqual(github.callsTo('getComment')[0], { ...REPO, comment_id: 99 });
-    const liveState = ['getComment', 'get', 'listEvents', 'listComments', 'listReviews', 'listReviewComments'];
+    const liveState = ['listEvents', 'listComments', 'listReviews', 'listReviewComments', 'getComment', 'get'];
     assert.deepEqual(
       github.calls.map((call) => call.name),
-      [...liveState, 'listFiles', ...liveState, 'createReview']
+      [...liveState, 'listFiles', ...liveState, 'createReview', 'get']
     );
     for (const name of ['listEvents', 'listComments']) {
       assert.deepEqual(github.callsTo(name)[0], { ...REPO, issue_number: 7, per_page: 100, page: 1 });
@@ -325,7 +326,18 @@ const protectedFiles = [
   { filename: '.claude/claude.MD', status: 'added' },
   { filename: 'kanji-app/src/Claude.md', status: 'removed' },
   { filename: 'docs/notes.md', previous_filename: 'CLAUDE.md', status: 'renamed' },
-  { filename: 'infra/CLAUDE.md', previous_filename: 'infra/notes.md', status: 'renamed' }
+  { filename: 'infra/CLAUDE.md', previous_filename: 'infra/notes.md', status: 'renamed' },
+  { filename: '.codex/config.toml', status: 'added' },
+  { filename: 'kanji-app/.CODEX/rules.md', status: 'modified' },
+  { filename: '.agents/skills/x.md', status: 'removed' },
+  { filename: 'infra/nested/.Agents/x.md', status: 'added' },
+  { filename: 'docs/x.md', previous_filename: '.codex/x.md', status: 'renamed' },
+  { filename: 'docs/.agents/x.md', previous_filename: 'docs/x.md', status: 'renamed' },
+  { filename: 'architecture/test/codex-approval.test.mjs', status: 'modified' },
+  { filename: 'architecture/test/workflow-policy.test.mjs', status: 'removed' },
+  { filename: 'Architecture/Test/Workflow-Policy.test.mjs', status: 'added' },
+  { filename: 'architecture/test/old.mjs', previous_filename: 'architecture/test/codex-approval.test.mjs', status: 'renamed' },
+  { filename: 'architecture/test/workflow-policy.test.mjs', previous_filename: 'architecture/test/old.mjs', status: 'renamed' }
 ];
 
 test('rejects protected paths found on later pages', async (t) => {
@@ -345,7 +357,7 @@ test('rejects protected paths found on later pages', async (t) => {
 });
 
 test('does not protect lookalike paths', () => {
-  const files = ['docs/.github/x.md', '.github-notes/x.md', 'MY_AGENTS.md', 'AGENTS.md.bak', 'agents/readme.md', 'MY_CLAUDE.md', 'CLAUDE.md.bak', 'claude/readme.md'];
+  const files = ['docs/.github/x.md', '.github-notes/x.md', 'MY_AGENTS.md', 'AGENTS.md.bak', 'agents/readme.md', 'MY_CLAUDE.md', 'CLAUDE.md.bak', 'claude/readme.md', 'docs/codex/x.md', '.codex-notes/x.md', 'my.agents/x.md', 'architecture/test/other.test.mjs', 'docs/architecture/test/codex-approval.test.mjs'];
   assert.equal(hasProtectedChanges(files.map((filename) => ({ filename }))), false);
 });
 
@@ -473,7 +485,8 @@ test('allows full review requests, other requests and empty bodies from any sour
 test('allows the words of a focused request in text written by Codex', async (t) => {
   for (const [source, [option]] of Object.entries(textSources)) {
     await t.test(source, async () => {
-      const github = fakeGithub({ [option]: [textEntry('Comment "@codex review" to ask again', CODEX)] });
+      const entry = { ...textEntry('Comment "@codex review" to ask again', CODEX), commit_id: OTHER_SHA };
+      const github = fakeGithub({ [option]: [entry] });
       const result = await run({ github, context: contextFor() });
       assert.equal(result.outcome, 'approved');
     });
@@ -560,5 +573,106 @@ test('fails when the recorded review is not the expected approval', async () => 
     const github = fakeGithub({ created: approvalReview(overrides) });
     await assert.rejects(run({ github, context: contextFor() }), { message: 'unexpected-review-response' });
     assert.equal(github.callsTo('createReview').length, 1);
+  }
+});
+
+const movedPull = () => openPull({ head: { sha: OTHER_SHA, repo: { id: 42 } } });
+
+test('dismisses the new approval when the head moved while approving', async () => {
+  const github = fakeGithub({ pulls: [openPull(), openPull(), movedPull()] });
+  const result = await run({ github, context: contextFor() });
+  assert.deepEqual(result, { outcome: 'skipped', reason: 'head-moved', sha: SHA });
+  assert.equal(github.callsTo('createReview').length, 1);
+  assert.deepEqual(github.callsTo('dismissReview'), [
+    { ...REPO, pull_number: 7, review_id: 555, message: 'Dismissed because the pull request head changed during approval.' }
+  ]);
+  assert.deepEqual(
+    github.calls.slice(-3).map((call) => call.name),
+    ['createReview', 'get', 'dismissReview']
+  );
+  assert.deepEqual(github.callsTo('get').at(-1), { ...REPO, pull_number: 7 });
+});
+
+test('keeps the approval when the head did not move', async () => {
+  const github = fakeGithub();
+  await run({ github, context: contextFor() });
+  assert.equal(github.callsTo('dismissReview').length, 0);
+});
+
+test('fails when the head cannot be read after approving', async () => {
+  const github = fakeGithub({ failing: 'get', failingFrom: 2 });
+  await assert.rejects(run({ github, context: contextFor() }), { message: 'get failed' });
+  assert.equal(github.callsTo('createReview').length, 1);
+  assert.equal(github.callsTo('dismissReview').length, 0);
+});
+
+test('fails when the approval of a moved head cannot be dismissed', async () => {
+  const github = fakeGithub({ pulls: [openPull(), openPull(), movedPull()], failing: 'dismissReview' });
+  await assert.rejects(run({ github, context: contextFor() }), { message: 'dismissReview failed' });
+  assert.equal(github.callsTo('dismissReview').length, 1);
+});
+
+const codexSummary = (body, overrides = {}) => ({ id: 100, user: { ...CODEX }, body, ...overrides });
+const codexReview = (overrides = {}) => ({ state: 'COMMENTED', commit_id: SHA, user: { ...CODEX }, body: '', ...overrides });
+const findingsSummary = summary(stateJson({ has_any_findings: true, has_unresolved_findings: true }));
+
+const conflictingSources = {
+  'summary with findings': ['issueComments', 'laterIssueComments', 'listComments', codexSummary(findingsSummary)],
+  'unfinished summary': [
+    'issueComments',
+    'laterIssueComments',
+    'listComments',
+    codexSummary(summary(stateJson({ status: 'in_progress', has_any_findings: null })))
+  ],
+  'unreadable summary': ['issueComments', 'laterIssueComments', 'listComments', codexSummary(`${SUMMARY_MARKER}\nAll good`)],
+  'formal review of the commit': ['reviews', 'laterReviews', 'listReviews', codexReview()],
+  'dismissed formal review of the commit': ['reviews', 'laterReviews', 'listReviews', codexReview({ state: 'DISMISSED' })]
+};
+
+test('rejects a commit with a contradicting Codex result', async (t) => {
+  for (const [name, [option, , , entry]] of Object.entries(conflictingSources)) {
+    await t.test(name, () => assertSkipped('conflicting-review', { github: { [option]: [entry] } }));
+  }
+});
+
+test('finds a contradicting Codex result on the second page', async (t) => {
+  for (const [name, [option, , endpointName, entry]] of Object.entries(conflictingSources)) {
+    await t.test(name, async () => {
+      const entries = [...unrelatedEntries(100), entry];
+      const github = await assertSkipped('conflicting-review', { github: { [option]: entries } });
+      assert.deepEqual(
+        github.callsTo(endpointName).map(({ page }) => page),
+        [1, 2]
+      );
+    });
+  }
+});
+
+test('rejects a contradicting Codex result seen only by the final check', async (t) => {
+  for (const [name, [, laterOption, endpointName, entry]] of Object.entries(conflictingSources)) {
+    await t.test(name, async () => {
+      const github = await assertSkipped('conflicting-review', { github: { [laterOption]: [entry] } });
+      assert.equal(github.callsTo(endpointName).length, 2);
+      assert.equal(github.callsTo('listFiles').length, 1);
+    });
+  }
+});
+
+test('allows Codex results that do not contradict the clean review', async (t) => {
+  const results = {
+    'the triggering comment': { issueComments: [codexSummary(findingsSummary, { id: 99 })] },
+    'clean summary of this commit': { issueComments: [codexSummary(summary())] },
+    'clean summary of another commit': { issueComments: [codexSummary(summary(stateJson({ commit_sha: OTHER_SHA })))] },
+    'no major issues comment': { issueComments: [codexSummary("Codex Review: Didn't find any major issues.")] },
+    'summary posted by a person': { issueComments: [codexSummary(findingsSummary, { user: HUMAN })] },
+    'formal review of another commit': { reviews: [codexReview({ commit_id: OTHER_SHA })] },
+    'formal review by a person': { reviews: [codexReview({ user: HUMAN })] },
+    'formal review by a lookalike': { reviews: [codexReview({ user: { ...CODEX, id: 1 } })] }
+  };
+  for (const [name, options] of Object.entries(results)) {
+    await t.test(name, async () => {
+      const result = await run({ github: fakeGithub(options), context: contextFor() });
+      assert.equal(result.outcome, 'approved');
+    });
   }
 });

@@ -6,12 +6,16 @@ const APPROVER = { login: 'github-actions[bot]', type: 'Bot' };
 const EVENT_ACTIONS = new Set(['created', 'edited']);
 const DECIDED_REVIEW_STATES = new Set(['APPROVED', 'DISMISSED']);
 const INSTRUCTION_FILES = new Set(['agents.md', 'agents.override.md', 'claude.md']);
+const INSTRUCTION_DIRECTORIES = new Set(['.codex', '.agents']);
+const PROTECTED_FILES = new Set(['architecture/test/codex-approval.test.mjs', 'architecture/test/workflow-policy.test.mjs']);
 const BASE_CHANGE_EVENTS = new Set(['base_ref_changed', 'automatic_base_change_succeeded']);
 const CODEX_MENTION = /@codex/i;
 const REVIEW_WORD = /review/i;
 const FULL_REVIEW_REQUEST = /^@codex review$/i;
 const LISTED_FILE_LIMIT = 3000;
 const STATE_MARKER = 'codex-review-state';
+const SUMMARY_MARKER = 'codex-pull-request-review-summary';
+const DISMISSAL_MESSAGE = 'Dismissed because the pull request head changed during approval.';
 const SUMMARY_HEADER = /^<!-- codex-pull-request-review-summary -->\r?\n<!-- codex-review-state:v1 (\{[^\r\n]*\}) -->\r?\n/;
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
 
@@ -73,9 +77,30 @@ function hasFocusedReviewRequest(entries) {
   return entries.some((entry) => !isCodexUser(entry.user) && isFocusedReviewRequest(entry.body));
 }
 
+function isUncleanSummary(comment, triggerId) {
+  return (
+    isCodexUser(comment.user) &&
+    comment.id !== triggerId &&
+    Boolean(comment.body?.includes(SUMMARY_MARKER)) &&
+    !parseReviewState(comment.body)
+  );
+}
+
+function hasConflictingReview({ comments, reviews }, sha, triggerId) {
+  return (
+    comments.some((comment) => isUncleanSummary(comment, triggerId)) ||
+    reviews.some((review) => isCodexUser(review.user) && review.commit_id === sha)
+  );
+}
+
 function isProtectedPath(path) {
-  const components = path.toLowerCase().split('/');
-  return components[0] === '.github' || components.some((component) => INSTRUCTION_FILES.has(component));
+  const lowerPath = path.toLowerCase();
+  const components = lowerPath.split('/');
+  return (
+    components[0] === '.github' ||
+    PROTECTED_FILES.has(lowerPath) ||
+    components.some((component) => INSTRUCTION_FILES.has(component) || INSTRUCTION_DIRECTORIES.has(component))
+  );
 }
 
 function hasProtectedChanges(files) {
@@ -130,11 +155,12 @@ async function readHistory({ github, context }, pullNumber) {
   const comments = await github.paginate(github.rest.issues.listComments, issueRequest);
   const reviews = await github.paginate(github.rest.pulls.listReviews, pullRequest);
   const reviewComments = await github.paginate(github.rest.pulls.listReviewComments, pullRequest);
-  return { events, reviews, texts: [...comments, ...reviews, ...reviewComments] };
+  return { events, comments, reviews, texts: [...comments, ...reviews, ...reviewComments] };
 }
 
 async function checkLiveState({ github, context }, { sha, pullNumber, commentId }) {
   const { owner, repo } = context.repo;
+  const history = await readHistory({ github, context }, pullNumber);
   const { data: comment } = await github.rest.issues.getComment({ owner, repo, comment_id: commentId });
   if (!isCodexComment(comment)) return { reason: 'wrong-author' };
   if (!comment.issue_url?.endsWith(`/repos/${owner}/${repo}/issues/${pullNumber}`)) return { reason: 'wrong-comment-target' };
@@ -144,9 +170,9 @@ async function checkLiveState({ github, context }, { sha, pullNumber, commentId 
   const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number: pullNumber });
   if (!isEligiblePull(pull, context.payload.repository)) return { reason: 'ineligible-pr' };
   if (pull.head.sha !== sha) return { reason: 'stale-head' };
-  const history = await readHistory({ github, context }, pullNumber);
   if (hasBaseChange(history.events)) return { reason: 'base-changed' };
   if (hasFocusedReviewRequest(history.texts)) return { reason: 'focused-review' };
+  if (hasConflictingReview(history, sha, commentId)) return { reason: 'conflicting-review' };
   return { pull, reviews: history.reviews };
 }
 
@@ -160,6 +186,13 @@ function assertApprovalRecorded(review, sha) {
 
 function skipped(reason, sha = null) {
   return { outcome: 'skipped', reason, sha };
+}
+
+async function dismissIfHeadMoved({ github }, request, review, sha) {
+  const { data: pull } = await github.rest.pulls.get(request);
+  if (pull.head.sha === sha) return false;
+  await github.rest.pulls.dismissReview({ ...request, review_id: review.id, message: DISMISSAL_MESSAGE });
+  return true;
 }
 
 async function run({ github, context }) {
@@ -187,6 +220,7 @@ async function run({ github, context }) {
     body: `Approved after a clean Codex review of commit ${sha}.`
   });
   assertApprovalRecorded(review, sha);
+  if (await dismissIfHeadMoved({ github }, request, review, sha)) return skipped('head-moved', sha);
   return { outcome: 'approved', reason: 'clean-review', sha };
 }
 
