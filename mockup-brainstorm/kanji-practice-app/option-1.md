@@ -19,8 +19,8 @@
 - No native compilation anywhere, so it works on macOS 12.
 
 ## Setup commands
+From the repository root:
 ```bash
-cd /Users/hiyumi2001/Projects/kanji-by-hand
 npm create vite@latest kanji-app -- --template vanilla
 cd kanji-app
 npm install
@@ -47,7 +47,7 @@ npm run dev -- --host
 - No login. The streak is a simple date comparison in localStorage.
 
 ## How to run it locally
-`cd /Users/hiyumi2001/Projects/kanji-by-hand/kanji-app && npm run dev -- --host`
+From the repository root: `cd kanji-app && npm run dev -- --host`
 Open http://localhost:5173 and use the browser's mobile emulation. For a real phone, open the "Network" URL that Vite prints (http://<mac-lan-ip>:5173) on the same Wi-Fi.
 
 ## Cut list (drop in this order)
