@@ -7,7 +7,13 @@ const EVENT_ACTIONS = new Set(['created', 'edited']);
 const DECIDED_REVIEW_STATES = new Set(['APPROVED', 'DISMISSED']);
 const INSTRUCTION_FILES = new Set(['agents.md', 'agents.override.md', 'claude.md']);
 const INSTRUCTION_DIRECTORIES = new Set(['.codex', '.agents']);
-const PROTECTED_FILES = new Set(['architecture/test/codex-approval.test.mjs', 'architecture/test/workflow-policy.test.mjs']);
+const PROTECTED_FILES = new Set([
+  '.claude/settings.json',
+  '.claude/skills/ship-feature/scripts/leak-scan.sh',
+  'architecture/test/codex-approval.test.mjs',
+  'architecture/test/workflow-policy.test.mjs'
+]);
+const HOOKS_DIRECTORY = '.claude/hooks/';
 const BASE_CHANGE_EVENTS = new Set(['base_ref_changed', 'automatic_base_change_succeeded']);
 const CODEX_MENTION = /@codex/i;
 const REVIEW_WORD = /review/i;
@@ -42,14 +48,19 @@ function cleanState(sha) {
   };
 }
 
-function parseReviewState(body) {
+function readSummary(body) {
   if (typeof body !== 'string' || body.split(STATE_MARKER).length !== 2) return null;
   const header = SUMMARY_HEADER.exec(body);
   if (!header) return null;
   const state = parseJson(header[1]);
   const sha = state?.code_review?.commit_sha;
   if (typeof sha !== 'string' || !COMMIT_SHA.test(sha)) return null;
-  return isDeepStrictEqual(state, cleanState(sha)) ? sha : null;
+  return { sha, isClean: isDeepStrictEqual(state, cleanState(sha)) };
+}
+
+function parseReviewState(body) {
+  const review = readSummary(body);
+  return review?.isClean ? review.sha : null;
 }
 
 function isEligiblePull(pull, repository) {
@@ -77,18 +88,15 @@ function hasFocusedReviewRequest(entries) {
   return entries.some((entry) => !isCodexUser(entry.user) && isFocusedReviewRequest(entry.body));
 }
 
-function isUncleanSummary(comment, triggerId) {
-  return (
-    isCodexUser(comment.user) &&
-    comment.id !== triggerId &&
-    Boolean(comment.body?.includes(SUMMARY_MARKER)) &&
-    !parseReviewState(comment.body)
-  );
+function isConflictingSummary(comment, sha, triggerId) {
+  if (!isCodexUser(comment.user) || comment.id === triggerId || !comment.body?.includes(SUMMARY_MARKER)) return false;
+  const review = readSummary(comment.body);
+  return !review || (review.sha === sha && !review.isClean);
 }
 
 function hasConflictingReview({ comments, reviews }, sha, triggerId) {
   return (
-    comments.some((comment) => isUncleanSummary(comment, triggerId)) ||
+    comments.some((comment) => isConflictingSummary(comment, sha, triggerId)) ||
     reviews.some((review) => isCodexUser(review.user) && review.commit_id === sha)
   );
 }
@@ -99,6 +107,7 @@ function isProtectedPath(path) {
   return (
     components[0] === '.github' ||
     PROTECTED_FILES.has(lowerPath) ||
+    lowerPath.startsWith(HOOKS_DIRECTORY) ||
     components.some((component) => INSTRUCTION_FILES.has(component) || INSTRUCTION_DIRECTORIES.has(component))
   );
 }

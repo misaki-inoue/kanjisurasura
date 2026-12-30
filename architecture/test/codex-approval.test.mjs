@@ -335,6 +335,9 @@ const protectedFiles = [
   { filename: 'docs/.agents/x.md', previous_filename: 'docs/x.md', status: 'renamed' },
   { filename: 'architecture/test/codex-approval.test.mjs', status: 'modified' },
   { filename: 'architecture/test/workflow-policy.test.mjs', status: 'removed' },
+  { filename: '.claude/settings.json', status: 'modified' },
+  { filename: '.Claude/hooks/git-pre-commit.sh', status: 'modified' },
+  { filename: '.claude/skills/ship-feature/scripts/leak-scan.sh', status: 'removed' },
   { filename: 'Architecture/Test/Workflow-Policy.test.mjs', status: 'added' },
   { filename: 'architecture/test/old.mjs', previous_filename: 'architecture/test/codex-approval.test.mjs', status: 'renamed' },
   { filename: 'architecture/test/workflow-policy.test.mjs', previous_filename: 'architecture/test/old.mjs', status: 'renamed' }
@@ -357,7 +360,7 @@ test('rejects protected paths found on later pages', async (t) => {
 });
 
 test('does not protect lookalike paths', () => {
-  const files = ['docs/.github/x.md', '.github-notes/x.md', 'MY_AGENTS.md', 'AGENTS.md.bak', 'agents/readme.md', 'MY_CLAUDE.md', 'CLAUDE.md.bak', 'claude/readme.md', 'docs/codex/x.md', '.codex-notes/x.md', 'my.agents/x.md', 'architecture/test/other.test.mjs', 'docs/architecture/test/codex-approval.test.mjs'];
+  const files = ['docs/.github/x.md', '.github-notes/x.md', 'MY_AGENTS.md', 'AGENTS.md.bak', 'agents/readme.md', 'MY_CLAUDE.md', 'CLAUDE.md.bak', 'claude/readme.md', 'docs/codex/x.md', '.codex-notes/x.md', 'my.agents/x.md', '.claude/skills/explainer/SKILL.md', '.claude/hooks-notes.md', 'architecture/test/other.test.mjs', 'docs/architecture/test/codex-approval.test.mjs'];
   assert.equal(hasProtectedChanges(files.map((filename) => ({ filename }))), false);
 });
 
@@ -663,6 +666,7 @@ test('allows Codex results that do not contradict the clean review', async (t) =
     'the triggering comment': { issueComments: [codexSummary(findingsSummary, { id: 99 })] },
     'clean summary of this commit': { issueComments: [codexSummary(summary())] },
     'clean summary of another commit': { issueComments: [codexSummary(summary(stateJson({ commit_sha: OTHER_SHA })))] },
+    'findings on another commit': { issueComments: [codexSummary(summary(stateJson({ commit_sha: OTHER_SHA, has_any_findings: true, has_unresolved_findings: true })))] },
     'no major issues comment': { issueComments: [codexSummary("Codex Review: Didn't find any major issues.")] },
     'summary posted by a person': { issueComments: [codexSummary(findingsSummary, { user: HUMAN })] },
     'formal review of another commit': { reviews: [codexReview({ commit_id: OTHER_SHA })] },
