@@ -65,9 +65,13 @@ test('runs exactly the download and comment steps in the commenting job', () => 
 
 test('calls only the comment endpoints in the commenting job', () => {
   const script = jobBlock('comment').slice(jobBlock('comment').indexOf('script: |'));
-  const calls = [...script.matchAll(/github\.(?!paginate\b)[\w.]+/g)].map(([call]) => call);
-  assert.deepEqual(calls, ['github.rest.issues.listComments', 'github.rest.issues.updateComment', 'github.rest.issues.createComment']);
-  assert.equal(script.match(/\bgithub\b(?!-actions\[bot\])/g).length, calls.length + 1);
+  const references = [...script.matchAll(/\bgithub\b(?!-actions\[bot\])[\w.]*/g)].map(([reference]) => reference);
+  assert.deepEqual(references, [
+    'github.paginate',
+    'github.rest.issues.listComments',
+    'github.rest.issues.updateComment',
+    'github.rest.issues.createComment',
+  ]);
   assert.doesNotMatch(script, /octokit|\b(?:fetch|core|exec|io|glob|globalThis|global|arguments|__original_require__)\b/i);
 });
 
