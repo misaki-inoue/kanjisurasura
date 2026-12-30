@@ -1,3 +1,4 @@
+const { setTimeout: delay } = require('node:timers/promises');
 const { isDeepStrictEqual } = require('node:util');
 
 const CODEX_USER = { login: 'chatgpt-codex-connector[bot]', id: 199175422, type: 'Bot' };
@@ -25,6 +26,12 @@ const UNCONFIRMED_APPROVAL_MESSAGE = 'Dismissed because the pull request could n
 const UNEXPECTED_REVIEW_MESSAGE = 'Dismissed because GitHub recorded an unexpected approval.';
 const SUMMARY_HEADER = /^<!-- codex-pull-request-review-summary -->\r?\n<!-- codex-review-state:v1 (\{[^\r\n]*\}) -->\r?\n/;
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
+const EDIT_QUERY_BATCH_SIZE = 100;
+const EDIT_HISTORY_QUERY = `query($ids: [ID!]!) {
+  nodes(ids: $ids) { ... on Comment { id userContentEdits(first: 100) { totalCount nodes { diff } } } }
+}`;
+const APPROVAL_LOOKUP_ATTEMPTS = 3;
+const APPROVAL_LOOKUP_DELAY_MS = 5000;
 
 function isCodexUser(user) {
   return user?.login === CODEX_USER.login && user.id === CODEX_USER.id && user.type === CODEX_USER.type;
@@ -87,6 +94,29 @@ function isFocusedReviewRequest(body) {
 
 function hasFocusedReviewRequest(entries) {
   return entries.some((entry) => !isCodexUser(entry.user) && isFocusedReviewRequest(entry.body));
+}
+
+function hasDeletedComment(events) {
+  return events.some((event) => event.event === 'comment_deleted');
+}
+
+function isCompleteEditHistory(edits) {
+  return (
+    Array.isArray(edits?.nodes) &&
+    Number.isInteger(edits.totalCount) &&
+    edits.totalCount <= edits.nodes.length &&
+    edits.nodes.every((edit) => typeof edit?.diff === 'string')
+  );
+}
+
+function mayHideRequest(body, edits) {
+  if (!isCompleteEditHistory(edits)) return true;
+  if (edits.nodes.length === 0) return false;
+  return [body, ...edits.nodes.map((edit) => edit.diff)].some((version) => CODEX_MENTION.test(version));
+}
+
+function hasEditedRequest(entries, editHistories) {
+  return entries.some((entry) => mayHideRequest(entry.body, editHistories.get(entry.node_id)));
 }
 
 function isConflictingSummary(comment, sha, triggerId) {
@@ -158,6 +188,18 @@ function readEvent({ eventName, payload }) {
   return { sha, pullNumber: issue.number, commentId: comment.id };
 }
 
+async function readEditHistories(github, entries) {
+  const ids = entries.map((entry) => entry.node_id).filter((id) => typeof id === 'string');
+  const editHistories = new Map();
+  for (let start = 0; start < ids.length; start += EDIT_QUERY_BATCH_SIZE) {
+    const { nodes } = await github.graphql(EDIT_HISTORY_QUERY, { ids: ids.slice(start, start + EDIT_QUERY_BATCH_SIZE) });
+    for (const node of nodes) {
+      if (node) editHistories.set(node.id, node.userContentEdits);
+    }
+  }
+  return editHistories;
+}
+
 async function readHistory({ github, context }, pullNumber) {
   const issueRequest = { ...context.repo, issue_number: pullNumber, per_page: 100 };
   const pullRequest = { ...context.repo, pull_number: pullNumber, per_page: 100 };
@@ -165,7 +207,10 @@ async function readHistory({ github, context }, pullNumber) {
   const comments = await github.paginate(github.rest.issues.listComments, issueRequest);
   const reviews = await github.paginate(github.rest.pulls.listReviews, pullRequest);
   const reviewComments = await github.paginate(github.rest.pulls.listReviewComments, pullRequest);
-  return { events, comments, reviews, texts: [...comments, ...reviews, ...reviewComments] };
+  const texts = [...comments, ...reviews, ...reviewComments];
+  const otherTexts = texts.filter((entry) => !isCodexUser(entry.user));
+  const editHistories = await readEditHistories(github, otherTexts);
+  return { events, comments, reviews, texts, otherTexts, editHistories };
 }
 
 async function checkLiveState({ github, context }, { sha, pullNumber, commentId }) {
@@ -182,6 +227,8 @@ async function checkLiveState({ github, context }, { sha, pullNumber, commentId 
   if (pull.head.sha !== sha) return { reason: 'stale-head' };
   if (hasBaseChange(history.events)) return { reason: 'base-changed' };
   if (hasFocusedReviewRequest(history.texts)) return { reason: 'focused-review' };
+  if (hasDeletedComment(history.events)) return { reason: 'deleted-comment' };
+  if (hasEditedRequest(history.otherTexts, history.editHistories)) return { reason: 'edited-request' };
   if (hasConflictingReview(history, sha, commentId)) return { reason: 'conflicting-review' };
   return { pull, reviews: history.reviews };
 }
@@ -219,7 +266,49 @@ async function findWithdrawalReason(clients, event, dismiss) {
   return live.reason;
 }
 
-async function run({ github, context }) {
+async function findRecordedApprovals({ github, context }, { sha, pullNumber }, knownReviews, wait) {
+  const request = { ...context.repo, pull_number: pullNumber, per_page: 100 };
+  const knownIds = new Set(knownReviews.map((review) => review.id));
+  for (let attempt = 0; attempt < APPROVAL_LOOKUP_ATTEMPTS; attempt++) {
+    await wait(APPROVAL_LOOKUP_DELAY_MS);
+    const reviews = await github.paginate(github.rest.pulls.listReviews, request).catch(() => []);
+    const recorded = reviews.filter(
+      (review) => review.state === 'APPROVED' && !knownIds.has(review.id) && hasApproval([review], sha, APPROVER)
+    );
+    if (recorded.length) return recorded;
+  }
+  return [];
+}
+
+async function submitApproval(clients, event, knownReviews, wait) {
+  const { github, context } = clients;
+  const { sha, pullNumber } = event;
+  try {
+    const { data: review } = await github.rest.pulls.createReview({
+      ...context.repo,
+      pull_number: pullNumber,
+      event: 'APPROVE',
+      commit_id: sha,
+      body: `Approved after a clean Codex review of commit ${sha}.`
+    });
+    return [review];
+  } catch (submissionError) {
+    const recorded = await findRecordedApprovals(clients, event, knownReviews, wait);
+    if (!recorded.length) throw submissionError;
+    return recorded;
+  }
+}
+
+async function dismissReviews({ github, context }, pullNumber, reviews, message) {
+  const request = { ...context.repo, pull_number: pullNumber };
+  const results = await Promise.allSettled(
+    reviews.map((review) => github.rest.pulls.dismissReview({ ...request, review_id: review.id, message }))
+  );
+  const failure = results.find((result) => result.status === 'rejected');
+  if (failure) throw failure.reason;
+}
+
+async function run({ github, context, wait = delay }) {
   const event = readEvent(context);
   if (event.reason) return skipped(event.reason);
   const { sha, pullNumber } = event;
@@ -236,14 +325,9 @@ async function run({ github, context }) {
   if (latest.reason) return skipped(latest.reason, sha);
   if (hasApproval(latest.reviews, sha, APPROVER)) return skipped('already-approved', sha);
 
-  const { data: review } = await github.rest.pulls.createReview({
-    ...request,
-    event: 'APPROVE',
-    commit_id: sha,
-    body: `Approved after a clean Codex review of commit ${sha}.`
-  });
-  const dismiss = (message) => github.rest.pulls.dismissReview({ ...request, review_id: review.id, message });
-  if (isUnexpectedReview(review, sha)) {
+  const approvals = await submitApproval({ github, context }, event, latest.reviews, wait);
+  const dismiss = (message) => dismissReviews({ github, context }, pullNumber, approvals, message);
+  if (approvals.some((review) => isUnexpectedReview(review, sha))) {
     await dismiss(UNEXPECTED_REVIEW_MESSAGE);
     throw new Error('unexpected-review-response');
   }
