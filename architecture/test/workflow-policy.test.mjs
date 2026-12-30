@@ -44,7 +44,7 @@ test('comments only after c4 succeeds on a same-repository pull request', () => 
   const commenter = jobBlock('comment');
   assert.match(commenter, /^    needs: c4$/m);
   assert.ok(commenter.includes(`\n    if: ${sameRepositoryPullRequest}\n`));
-  assert.match(commenter, /^    permissions:\n      issues: write\n    steps:$/m);
+  assert.match(commenter, /^    permissions:\n      pull-requests: write\n    steps:$/m);
 });
 
 test('keeps repository code out of the commenting job', () => {
@@ -55,16 +55,27 @@ test('keeps repository code out of the commenting job', () => {
   assert.doesNotMatch(script, /\$\{\{|\beval\b|\bFunction\(|child_process/);
 });
 
+test('calls only the comment endpoints in the commenting job', () => {
+  const script = jobBlock('comment').slice(jobBlock('comment').indexOf('script: |'));
+  const calls = [...script.matchAll(/github\.(?!paginate\b)[\w.]+/g)].map(([call]) => call);
+  assert.deepEqual(calls, ['github.rest.issues.listComments', 'github.rest.issues.updateComment', 'github.rest.issues.createComment']);
+  assert.equal(script.match(/\bgithub\b(?!-actions\[bot\])/g).length, calls.length + 1);
+});
+
 test('hands the report over through the c4-comment-summary artifact', () => {
   assert.match(jobBlock('c4'), /name: c4-comment-summary\n\s+path: architecture\/out\/summary\.md\n/);
   assert.match(jobBlock('comment'), /actions\/download-artifact@[0-9a-f]{40}\n\s+with:\n\s+name: c4-comment-summary\n/);
 });
 
-test('grants pull request write access to the approval workflow only', () => {
-  const writers = workflows
-    .filter(({ text }) => /\bpull-requests["']?\s*:\s*["']?write\b|\bwrite-all\b/.test(text))
-    .map(({ name }) => name);
-  assert.deepEqual(writers, ['codex-approval.yml']);
+test('grants pull request write access to the approval and C4 comment jobs only', () => {
+  const writeAccess = /\bpull-requests["']?\s*:\s*["']?write\b|\bwrite-all\b/g;
+  const grants = workflows
+    .map(({ name, text }) => ({ name, count: [...text.matchAll(writeAccess)].length }))
+    .filter(({ count }) => count > 0)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  assert.deepEqual(grants, [{ name: 'c4-model.yml', count: 1 }, { name: 'codex-approval.yml', count: 1 }]);
+  assert.equal([...jobBlock('comment').matchAll(writeAccess)].length, 1);
+  assert.equal([...approvalJob().matchAll(writeAccess)].length, 1);
 });
 
 test('uses no pull_request_target trigger', () => {
