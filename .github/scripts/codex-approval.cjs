@@ -1,0 +1,164 @@
+const { isDeepStrictEqual } = require('node:util');
+
+const CODEX_USER = { login: 'chatgpt-codex-connector[bot]', id: 199175422, type: 'Bot' };
+const CODEX_APP_SLUG = 'chatgpt-codex-connector';
+const APPROVER = { login: 'github-actions[bot]', type: 'Bot' };
+const EVENT_ACTIONS = new Set(['created', 'edited']);
+const DECIDED_REVIEW_STATES = new Set(['APPROVED', 'DISMISSED']);
+const INSTRUCTION_FILES = new Set(['agents.md', 'agents.override.md']);
+const LISTED_FILE_LIMIT = 3000;
+const STATE_MARKER = 'codex-review-state';
+const SUMMARY_HEADER = /^<!-- codex-pull-request-review-summary -->\r?\n<!-- codex-review-state:v1 (\{[^\r\n]*\}) -->\r?\n/;
+const COMMIT_SHA = /^[0-9a-f]{40}$/;
+
+function isCodexUser(user) {
+  return user?.login === CODEX_USER.login && user.id === CODEX_USER.id && user.type === CODEX_USER.type;
+}
+
+function isCodexComment(comment) {
+  return isCodexUser(comment?.user) && comment.performed_via_github_app?.slug === CODEX_APP_SLUG;
+}
+
+function parseJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function cleanState(sha) {
+  return {
+    code_review: { commit_sha: sha, has_any_findings: false, has_unresolved_findings: false, status: 'completed' },
+    security_review: { commit_sha: null, has_any_findings: null, has_unresolved_findings: null, status: null }
+  };
+}
+
+function parseReviewState(body) {
+  if (typeof body !== 'string' || body.split(STATE_MARKER).length !== 2) return null;
+  const header = SUMMARY_HEADER.exec(body);
+  if (!header) return null;
+  const state = parseJson(header[1]);
+  const sha = state?.code_review?.commit_sha;
+  if (typeof sha !== 'string' || !COMMIT_SHA.test(sha)) return null;
+  return isDeepStrictEqual(state, cleanState(sha)) ? sha : null;
+}
+
+function isEligiblePull(pull, repository) {
+  return (
+    Number.isInteger(repository?.id) &&
+    pull?.state === 'open' &&
+    pull.merged === false &&
+    pull.draft === false &&
+    pull.base?.ref === 'main' &&
+    pull.base.repo?.id === repository.id &&
+    pull.head?.repo?.id === repository.id
+  );
+}
+
+function isProtectedPath(path) {
+  const components = path.toLowerCase().split('/');
+  return components[0] === '.github' || components.some((component) => INSTRUCTION_FILES.has(component));
+}
+
+function hasProtectedChanges(files) {
+  return files.some((file) => [file.filename, file.previous_filename].some((path) => path && isProtectedPath(path)));
+}
+
+function hasApproval(reviews, sha, approver) {
+  return reviews.some(
+    (review) =>
+      DECIDED_REVIEW_STATES.has(review.state) &&
+      review.commit_id === sha &&
+      review.user?.login === approver.login &&
+      review.user.type === approver.type
+  );
+}
+
+function isListedFile(file) {
+  if (typeof file?.filename !== 'string' || !file.filename) return false;
+  if (file.status === 'renamed') return typeof file.previous_filename === 'string' && file.previous_filename !== '';
+  return file.previous_filename === undefined || typeof file.previous_filename === 'string';
+}
+
+function isCompleteListing(files, changedFiles) {
+  return (
+    Number.isInteger(changedFiles) &&
+    changedFiles <= LISTED_FILE_LIMIT &&
+    files.length === changedFiles &&
+    files.every(isListedFile)
+  );
+}
+
+function readEvent({ eventName, payload }) {
+  const { action, issue, comment, sender } = payload;
+  const isPullComment =
+    eventName === 'issue_comment' &&
+    EVENT_ACTIONS.has(action) &&
+    Boolean(issue?.pull_request) &&
+    Number.isInteger(issue.number) &&
+    Number.isInteger(comment?.id);
+  if (!isPullComment) return { reason: 'wrong-event' };
+  if (!isCodexComment(comment)) return { reason: 'wrong-author' };
+  if (!isCodexUser(sender)) return { reason: 'wrong-sender' };
+  const sha = parseReviewState(comment.body);
+  if (!sha) return { reason: 'invalid-state' };
+  return { sha, pullNumber: issue.number, commentId: comment.id };
+}
+
+async function checkLiveState({ github, context }, { sha, pullNumber, commentId }) {
+  const { owner, repo } = context.repo;
+  const { data: comment } = await github.rest.issues.getComment({ owner, repo, comment_id: commentId });
+  if (!isCodexComment(comment)) return { reason: 'wrong-author' };
+  if (!comment.issue_url?.endsWith(`/repos/${owner}/${repo}/issues/${pullNumber}`)) return { reason: 'wrong-comment-target' };
+  const currentSha = parseReviewState(comment.body);
+  if (!currentSha) return { reason: 'invalid-state' };
+  if (currentSha !== sha) return { reason: 'changed-comment' };
+  const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number: pullNumber });
+  if (!isEligiblePull(pull, context.payload.repository)) return { reason: 'ineligible-pr' };
+  if (pull.head.sha !== sha) return { reason: 'stale-head' };
+  return { pull };
+}
+
+function assertApprovalRecorded(review, sha) {
+  const isUnexpected =
+    (review.state && review.state !== 'APPROVED') ||
+    (review.commit_id && review.commit_id !== sha) ||
+    (review.user && (review.user.login !== APPROVER.login || review.user.type !== APPROVER.type));
+  if (isUnexpected) throw new Error('unexpected-review-response');
+}
+
+function skipped(reason, sha = null) {
+  return { outcome: 'skipped', reason, sha };
+}
+
+async function run({ github, context }) {
+  const event = readEvent(context);
+  if (event.reason) return skipped(event.reason);
+  const { sha, pullNumber } = event;
+  const request = { ...context.repo, pull_number: pullNumber };
+
+  const initial = await checkLiveState({ github, context }, event);
+  if (initial.reason) return skipped(initial.reason, sha);
+
+  const files = await github.paginate(github.rest.pulls.listFiles, { ...request, per_page: 100 });
+  if (!isCompleteListing(files, initial.pull.changed_files)) return skipped('incomplete-files', sha);
+  if (hasProtectedChanges(files)) return skipped('protected-path', sha);
+
+  const reviews = await github.paginate(github.rest.pulls.listReviews, { ...request, per_page: 100 });
+  if (hasApproval(reviews, sha, APPROVER)) return skipped('already-approved', sha);
+
+  const latest = await checkLiveState({ github, context }, event);
+  if (latest.reason) return skipped(latest.reason, sha);
+
+  const { data: review } = await github.rest.pulls.createReview({
+    ...request,
+    event: 'APPROVE',
+    commit_id: sha,
+    body: `Approved after a clean Codex review of commit ${sha}.`
+  });
+  assertApprovalRecorded(review, sha);
+  return { outcome: 'approved', reason: 'clean-review', sha };
+}
+
+module.exports = { isCodexComment, parseReviewState, isEligiblePull, hasProtectedChanges, hasApproval, run };
