@@ -5,7 +5,11 @@ const CODEX_APP_SLUG = 'chatgpt-codex-connector';
 const APPROVER = { login: 'github-actions[bot]', type: 'Bot' };
 const EVENT_ACTIONS = new Set(['created', 'edited']);
 const DECIDED_REVIEW_STATES = new Set(['APPROVED', 'DISMISSED']);
-const INSTRUCTION_FILES = new Set(['agents.md', 'agents.override.md']);
+const INSTRUCTION_FILES = new Set(['agents.md', 'agents.override.md', 'claude.md']);
+const BASE_CHANGE_EVENTS = new Set(['base_ref_changed', 'automatic_base_change_succeeded']);
+const CODEX_MENTION = /@codex/i;
+const REVIEW_WORD = /review/i;
+const FULL_REVIEW_REQUEST = /^@codex review$/i;
 const LISTED_FILE_LIMIT = 3000;
 const STATE_MARKER = 'codex-review-state';
 const SUMMARY_HEADER = /^<!-- codex-pull-request-review-summary -->\r?\n<!-- codex-review-state:v1 (\{[^\r\n]*\}) -->\r?\n/;
@@ -54,6 +58,19 @@ function isEligiblePull(pull, repository) {
     pull.base.repo?.id === repository.id &&
     pull.head?.repo?.id === repository.id
   );
+}
+
+function hasBaseChange(events) {
+  return events.some((event) => BASE_CHANGE_EVENTS.has(event.event));
+}
+
+function isFocusedReviewRequest(body) {
+  const text = (body ?? '').trim();
+  return CODEX_MENTION.test(text) && REVIEW_WORD.test(text) && !FULL_REVIEW_REQUEST.test(text);
+}
+
+function hasFocusedReviewRequest(entries) {
+  return entries.some((entry) => !isCodexUser(entry.user) && isFocusedReviewRequest(entry.body));
 }
 
 function isProtectedPath(path) {
@@ -106,6 +123,16 @@ function readEvent({ eventName, payload }) {
   return { sha, pullNumber: issue.number, commentId: comment.id };
 }
 
+async function readHistory({ github, context }, pullNumber) {
+  const issueRequest = { ...context.repo, issue_number: pullNumber, per_page: 100 };
+  const pullRequest = { ...context.repo, pull_number: pullNumber, per_page: 100 };
+  const events = await github.paginate(github.rest.issues.listEvents, issueRequest);
+  const comments = await github.paginate(github.rest.issues.listComments, issueRequest);
+  const reviews = await github.paginate(github.rest.pulls.listReviews, pullRequest);
+  const reviewComments = await github.paginate(github.rest.pulls.listReviewComments, pullRequest);
+  return { events, reviews, texts: [...comments, ...reviews, ...reviewComments] };
+}
+
 async function checkLiveState({ github, context }, { sha, pullNumber, commentId }) {
   const { owner, repo } = context.repo;
   const { data: comment } = await github.rest.issues.getComment({ owner, repo, comment_id: commentId });
@@ -117,7 +144,10 @@ async function checkLiveState({ github, context }, { sha, pullNumber, commentId 
   const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number: pullNumber });
   if (!isEligiblePull(pull, context.payload.repository)) return { reason: 'ineligible-pr' };
   if (pull.head.sha !== sha) return { reason: 'stale-head' };
-  return { pull };
+  const history = await readHistory({ github, context }, pullNumber);
+  if (hasBaseChange(history.events)) return { reason: 'base-changed' };
+  if (hasFocusedReviewRequest(history.texts)) return { reason: 'focused-review' };
+  return { pull, reviews: history.reviews };
 }
 
 function assertApprovalRecorded(review, sha) {
@@ -145,8 +175,7 @@ async function run({ github, context }) {
   if (!isCompleteListing(files, initial.pull.changed_files)) return skipped('incomplete-files', sha);
   if (hasProtectedChanges(files)) return skipped('protected-path', sha);
 
-  const reviews = await github.paginate(github.rest.pulls.listReviews, { ...request, per_page: 100 });
-  if (hasApproval(reviews, sha, APPROVER)) return skipped('already-approved', sha);
+  if (hasApproval(initial.reviews, sha, APPROVER)) return skipped('already-approved', sha);
 
   const latest = await checkLiveState({ github, context }, event);
   if (latest.reason) return skipped(latest.reason, sha);

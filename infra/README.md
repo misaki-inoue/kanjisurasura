@@ -239,7 +239,11 @@ terraform test
 
 Codex reviews a pull request and posts a summary comment. The `Codex PR approval` workflow runs from `main` when that comment is created or edited. If Codex finished with no findings for the current commit, `github-actions[bot]` approves that commit. You still merge by hand.
 
-It never approves drafts, forks, pull requests that do not target `main`, or changes to `.github/`, any `AGENTS.md` or any `AGENTS.override.md`.
+It never approves drafts, forks, pull requests that do not target `main`, or changes to `.github/`, any `AGENTS.md`, any `AGENTS.override.md` or any `CLAUDE.md`.
+
+The review must be a full one. To ask for it, comment exactly `@codex review`. Any other wording that asks for a review, such as `@codex review for typos`, blocks the bot until that comment is deleted.
+
+A pull request whose base branch was changed is never approved. Open a new pull request, or use your bypass.
 
 ### Before merging this feature
 
@@ -273,11 +277,11 @@ This pull request changes protected paths, so merge it with your ruleset bypass 
 ### After merging: settings
 
 - [ ] Settings > Actions > General > Workflow permissions: keep **Read repository contents and packages permissions**.
-- [ ] Same section: turn on **Allow GitHub Actions to create and approve pull requests**. Only do this after the merge.
 - [ ] Settings > Actions > General > Approval for running fork pull request workflows from contributors: **Require approval for all external contributors**.
 - [ ] Settings > Rules > Rulesets > the `main` ruleset > Require a pull request before merging: **Required approvals** is 1.
-- [ ] Same rule: turn on **Dismiss stale pull request approvals when new commits are pushed**.
-- [ ] Same rule > Allowed merge methods: **Squash** only.
+- [ ] Same rule: turn on **Dismiss stale pull request approvals when new commits are pushed**. This must be on before the next step.
+- [ ] Settings > Actions > General > Workflow permissions: turn on **Allow GitHub Actions to create and approve pull requests**. Only do this after the merge.
+- [ ] Settings > Rules > Rulesets > the `main` ruleset > Require a pull request before merging > Allowed merge methods: **Squash** only.
 - [ ] Same ruleset > Require status checks to pass: add `detect`, `Site (Vite build + tests)` and `c4`. Do not add `comment`, the API jobs or the shellcheck job. They do not run on every pull request.
 - [ ] Same ruleset > Bypass list: keep your bypass.
 - [ ] Settings > General > Pull Requests: **Allow auto-merge** is off.
@@ -299,12 +303,16 @@ Note the pull request numbers, commit SHAs and results. A skipped run alone does
 
 ### Day to day
 
-- After you push to a reviewed pull request, comment `@codex review`.
+- After you push to a reviewed pull request, comment exactly `@codex review`.
 - The bot never approves protected-path pull requests. Read the diff, then merge with your bypass. Keep the bypass for these and for emergencies.
 - An approval already given is not withdrawn if a later Codex review of the same commit finds something. Read the latest review before you merge, and dismiss the approval if needed. The bot will not approve that commit again.
 
 ### If it stops working
 
-Open the `Codex PR approval` run under Actions. Its log gives the outcome, a reason such as `invalid-state`, `stale-head` or `protected-path`, and the commit SHA. `invalid-state` is normal while Codex is still reviewing or when it found something. A run can also show as skipped, when the comment is not a Codex summary on a pull request.
+Open the `Codex PR approval` run under Actions. Its log gives the outcome, a reason such as `invalid-state`, `stale-head`, `protected-path`, `focused-review` or `base-changed`, and the commit SHA. `invalid-state` is normal while Codex is still reviewing or when it found something. A run can also show as skipped, when the comment is not a Codex summary on a pull request.
+
+- `protected-path`: the pull request changes `.github/`, an `AGENTS.md`, an `AGENTS.override.md` or a `CLAUDE.md`. Merge with your bypass after reading the diff.
+- `focused-review`: a comment, review or inline comment mentions `@codex` and `review` but is not exactly `@codex review`. Delete it (edit it if it is a review summary, which cannot be deleted), then comment `@codex review`.
+- `base-changed`: the base branch was changed. Open a new pull request, or use your bypass.
 
 If Codex changes its comment format or the workflow misbehaves, disable it under Actions > Codex PR approval > **...** > Disable workflow. Merge with your bypass after reading the diff. Do not loosen the parser or remove required checks to get unstuck. Disabling the workflow does not revoke approvals already given, so check open pull requests before you merge them.

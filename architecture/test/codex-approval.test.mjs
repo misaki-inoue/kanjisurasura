@@ -62,26 +62,41 @@ function fakeGithub({
   pulls = [openPull()],
   files = [{ filename: 'kanji-app/src/main.js', status: 'modified' }],
   reviews = [],
+  events = [],
+  laterEvents = events,
+  issueComments = [],
+  laterIssueComments = issueComments,
+  laterReviews = reviews,
+  reviewComments = [],
+  laterReviewComments = reviewComments,
   created = approvalReview(),
-  failing
+  failing,
+  failingFrom = 0
 } = {}) {
   const calls = [];
   const endpoint = (name, respond) => async (params) => {
     const index = calls.filter((call) => call.name === name).length;
     calls.push({ name, params });
-    if (name === failing) throw new Error(`${name} failed`);
+    if (name === failing && index >= failingFrom) throw new Error(`${name} failed`);
     return { data: respond(params, index) };
   };
-  const paged =
-    (items) =>
-    ({ per_page = 30, page = 1 }) =>
-      items.slice((page - 1) * per_page, page * per_page);
+  const slice = (items, { per_page = 30, page = 1 }) => items.slice((page - 1) * per_page, page * per_page);
+  const paged = (name, items, laterItems = items) =>
+    endpoint(name, (params) => {
+      const passes = calls.filter((call) => call.name === name && call.params.page === 1).length;
+      return slice(passes > 1 ? laterItems : items, params);
+    });
   const rest = {
-    issues: { getComment: endpoint('getComment', (_, index) => at(comments, index)) },
+    issues: {
+      getComment: endpoint('getComment', (_, index) => at(comments, index)),
+      listEvents: paged('listEvents', events, laterEvents),
+      listComments: paged('listComments', issueComments, laterIssueComments)
+    },
     pulls: {
       get: endpoint('get', (_, index) => at(pulls, index)),
-      listFiles: endpoint('listFiles', paged(files)),
-      listReviews: endpoint('listReviews', paged(reviews)),
+      listFiles: paged('listFiles', files),
+      listReviews: paged('listReviews', reviews, laterReviews),
+      listReviewComments: paged('listReviewComments', reviewComments, laterReviewComments),
       createReview: endpoint('createReview', () => created)
     }
   };
@@ -116,10 +131,17 @@ test('approves a clean review of the current head with exact arguments', async (
       { ...REPO, pull_number: 7, event: 'APPROVE', commit_id: SHA, body: `Approved after a clean Codex review of commit ${SHA}.` }
     ]);
     assert.deepEqual(github.callsTo('getComment')[0], { ...REPO, comment_id: 99 });
+    const liveState = ['getComment', 'get', 'listEvents', 'listComments', 'listReviews', 'listReviewComments'];
     assert.deepEqual(
       github.calls.map((call) => call.name),
-      ['getComment', 'get', 'listFiles', 'listReviews', 'getComment', 'get', 'createReview']
+      [...liveState, 'listFiles', ...liveState, 'createReview']
     );
+    for (const name of ['listEvents', 'listComments']) {
+      assert.deepEqual(github.callsTo(name)[0], { ...REPO, issue_number: 7, per_page: 100, page: 1 });
+    }
+    for (const name of ['listReviews', 'listReviewComments']) {
+      assert.deepEqual(github.callsTo(name)[0], { ...REPO, pull_number: 7, per_page: 100, page: 1 });
+    }
   }
 });
 
@@ -298,7 +320,12 @@ const protectedFiles = [
   { filename: 'docs/old-rules.md', previous_filename: 'AGENTS.md', status: 'renamed' },
   { filename: 'docs/AGENTS.override.md', previous_filename: 'docs/rules.md', status: 'renamed' },
   { filename: 'scripts/x.cjs', previous_filename: '.github/scripts/x.cjs', status: 'renamed' },
-  { filename: '.github/x.cjs', previous_filename: 'scripts/x.cjs', status: 'renamed' }
+  { filename: '.github/x.cjs', previous_filename: 'scripts/x.cjs', status: 'renamed' },
+  { filename: 'CLAUDE.md', status: 'modified' },
+  { filename: '.claude/claude.MD', status: 'added' },
+  { filename: 'kanji-app/src/Claude.md', status: 'removed' },
+  { filename: 'docs/notes.md', previous_filename: 'CLAUDE.md', status: 'renamed' },
+  { filename: 'infra/CLAUDE.md', previous_filename: 'infra/notes.md', status: 'renamed' }
 ];
 
 test('rejects protected paths found on later pages', async (t) => {
@@ -318,7 +345,7 @@ test('rejects protected paths found on later pages', async (t) => {
 });
 
 test('does not protect lookalike paths', () => {
-  const files = ['docs/.github/x.md', '.github-notes/x.md', 'MY_AGENTS.md', 'AGENTS.md.bak', 'agents/readme.md'];
+  const files = ['docs/.github/x.md', '.github-notes/x.md', 'MY_AGENTS.md', 'AGENTS.md.bak', 'agents/readme.md', 'MY_CLAUDE.md', 'CLAUDE.md.bak', 'claude/readme.md'];
   assert.equal(hasProtectedChanges(files.map((filename) => ({ filename }))), false);
 });
 
@@ -362,13 +389,164 @@ test('ignores approvals of an earlier commit or by other reviewers', async () =>
 });
 
 test('fails without approving when a read fails or the comment is deleted', async (t) => {
-  for (const failing of ['getComment', 'get', 'listFiles', 'listReviews']) {
+  const reads = ['getComment', 'get', 'listEvents', 'listComments', 'listReviews', 'listReviewComments', 'listFiles'];
+  for (const failing of reads) {
     await t.test(failing, async () => {
       const github = fakeGithub({ failing });
       await assert.rejects(run({ github, context: contextFor() }), { message: `${failing} failed` });
       assert.equal(github.callsTo('createReview').length, 0);
     });
   }
+});
+
+test('fails without approving when a read fails during the final check', async (t) => {
+  for (const failing of ['getComment', 'get', 'listEvents', 'listComments', 'listReviews', 'listReviewComments']) {
+    await t.test(failing, async () => {
+      const github = fakeGithub({ failing, failingFrom: 1 });
+      await assert.rejects(run({ github, context: contextFor() }), { message: `${failing} failed` });
+      assert.equal(github.callsTo('createReview').length, 0);
+    });
+  }
+});
+
+const textSources = {
+  'issue comment': ['issueComments', 'laterIssueComments', 'listComments'],
+  'review body': ['reviews', 'laterReviews', 'listReviews'],
+  'inline review comment': ['reviewComments', 'laterReviewComments', 'listReviewComments']
+};
+
+const textEntry = (body, user = HUMAN) => ({ state: 'COMMENTED', commit_id: SHA, user: { ...user }, body });
+
+const unrelatedEntries = (count) => Array.from({ length: count }, () => textEntry('Looks fine'));
+
+const focusedRequests = [
+  '@codex review for typos',
+  '@codex security review',
+  'please @codex review',
+  '@Codex REVIEW only the README',
+  '@codex\nreview',
+  '@codex reviews of the README only',
+  '@codex start reviewing the tests',
+  '@codex review\n@codex review'
+];
+
+const allowedTexts = [
+  '@codex review',
+  ' @Codex Review\n',
+  '@codex fix this',
+  'please review this',
+  '',
+  null,
+  undefined
+];
+
+test('rejects a focused review request from any source', async (t) => {
+  for (const [source, [option]] of Object.entries(textSources)) {
+    for (const body of focusedRequests) {
+      await t.test(`${source} ${JSON.stringify(body)}`, async () => {
+        await assertSkipped('focused-review', { github: { [option]: [textEntry(body)] } });
+      });
+    }
+  }
+});
+
+test('rejects a focused review request from a lookalike or deleted account', async () => {
+  for (const user of [{ ...CODEX, id: 1 }, { ...CODEX, type: 'User' }, APPROVER]) {
+    await assertSkipped('focused-review', { github: { issueComments: [textEntry('@codex review for typos', user)] } });
+  }
+  const deleted = { ...textEntry('@codex review for typos'), user: null };
+  await assertSkipped('focused-review', { github: { issueComments: [deleted] } });
+});
+
+test('allows full review requests, other requests and empty bodies from any source', async (t) => {
+  for (const [source, [option]] of Object.entries(textSources)) {
+    for (const body of allowedTexts) {
+      await t.test(`${source} ${JSON.stringify(body)}`, async () => {
+        const github = fakeGithub({ [option]: [textEntry(body)] });
+        const result = await run({ github, context: contextFor() });
+        assert.equal(result.outcome, 'approved');
+      });
+    }
+  }
+});
+
+test('allows the words of a focused request in text written by Codex', async (t) => {
+  for (const [source, [option]] of Object.entries(textSources)) {
+    await t.test(source, async () => {
+      const github = fakeGithub({ [option]: [textEntry('Comment "@codex review" to ask again', CODEX)] });
+      const result = await run({ github, context: contextFor() });
+      assert.equal(result.outcome, 'approved');
+    });
+  }
+});
+
+test('finds a focused review request on the second page', async (t) => {
+  for (const [source, [option, , endpointName]] of Object.entries(textSources)) {
+    await t.test(source, async () => {
+      const entries = [...unrelatedEntries(100), textEntry('@codex review for typos')];
+      const github = await assertSkipped('focused-review', { github: { [option]: entries } });
+      assert.deepEqual(
+        github.callsTo(endpointName).map(({ page, per_page }) => [page, per_page]),
+        [
+          [1, 100],
+          [2, 100]
+        ]
+      );
+    });
+  }
+});
+
+test('rejects a focused review request seen only by the final check', async (t) => {
+  for (const [source, [, laterOption, endpointName]] of Object.entries(textSources)) {
+    await t.test(source, async () => {
+      const github = await assertSkipped('focused-review', {
+        github: { [laterOption]: [textEntry('@codex review for typos')] }
+      });
+      assert.equal(github.callsTo(endpointName).length, 2);
+      assert.equal(github.callsTo('listFiles').length, 1);
+    });
+  }
+});
+
+const baseChangeEvents = ['base_ref_changed', 'automatic_base_change_succeeded'];
+
+const unrelatedEvents = (count) => Array.from({ length: count }, () => ({ event: 'labeled' }));
+
+test('rejects a pull request whose base branch was changed', async (t) => {
+  for (const event of baseChangeEvents) {
+    await t.test(event, async () => {
+      await assertSkipped('base-changed', { github: { events: [{ event }] } });
+    });
+  }
+});
+
+test('finds a base change on the second page', async () => {
+  const events = [...unrelatedEvents(100), { event: 'base_ref_changed' }];
+  const github = await assertSkipped('base-changed', { github: { events } });
+  assert.deepEqual(
+    github.callsTo('listEvents').map(({ page, per_page }) => [page, per_page]),
+    [
+      [1, 100],
+      [2, 100]
+    ]
+  );
+});
+
+test('rejects a base change seen only by the final check', async (t) => {
+  for (const event of baseChangeEvents) {
+    await t.test(event, async () => {
+      const github = await assertSkipped('base-changed', { github: { laterEvents: [{ event }] } });
+      assert.equal(github.callsTo('listEvents').length, 2);
+      assert.equal(github.callsTo('listFiles').length, 1);
+    });
+  }
+});
+
+test('ignores unrelated events', async () => {
+  const events = [{ event: 'base_ref_force_pushed' }, { event: 'head_ref_force_pushed' }, ...unrelatedEvents(1)];
+  const github = fakeGithub({ events });
+  const result = await run({ github, context: contextFor() });
+  assert.equal(result.outcome, 'approved');
 });
 
 test('attempts a failed approval only once', async () => {
