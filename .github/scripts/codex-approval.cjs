@@ -325,9 +325,10 @@ async function run({ github, context, wait = delay }) {
 
   const latest = await checkLiveState({ github, context }, event);
   if (latest.reason) return skipped(latest.reason, sha);
-  if (hasApproval(latest.reviews, sha, APPROVER)) return skipped('already-approved', sha);
+  const knownReviews = [...initial.reviews, ...latest.reviews];
+  if (hasApproval(knownReviews, sha, APPROVER)) return skipped('already-approved', sha);
 
-  const approvals = await submitApproval({ github, context }, event, latest.reviews, wait);
+  const approvals = await submitApproval({ github, context }, event, knownReviews, wait);
   const dismiss = (message) => dismissReviews({ github, context }, pullNumber, approvals, message);
   if (approvals.some((review) => isUnexpectedReview(review, sha))) {
     await dismiss(UNEXPECTED_REVIEW_MESSAGE);

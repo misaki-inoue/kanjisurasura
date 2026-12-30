@@ -446,6 +446,12 @@ test('skips an approval or dismissal that appears only on the second history fet
   }
 });
 
+test('skips an approval or dismissal that is missing from the second history fetch', async () => {
+  for (const state of ['APPROVED', 'DISMISSED']) {
+    await assertSkipped('already-approved', { github: { reviews: [approvalReview({ state })], laterReviews: [] } });
+  }
+});
+
 test('ignores approvals of an earlier commit or by other reviewers', async () => {
   const reviews = [
     approvalReview({ commit_id: OTHER_SHA }),
