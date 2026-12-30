@@ -511,12 +511,19 @@ const focusedRequests = [
   '@codex\nreview',
   '@codex reviews of the README only',
   '@codex start reviewing the tests',
+  '@codex review for typos\n\n<!-- linear:isThreadRoot -->',
+  '@codex review\n\n<!-- only typos -->',
+  '@codex review\n\n<!-- linear:onlyTypos -->',
+  '@codex review\n\n<!-- linear:replyTo:only typos -->',
+  '@codex review\n\n<!-- linear:isThreadRoot --> for typos',
   '@codex review\n@codex review'
 ];
 
 const allowedTexts = [
   '@codex review',
   ' @Codex Review\n',
+  '@codex review\n\n<!-- linear:isThreadRoot -->',
+  '@codex review\r\n\r\n<!-- linear:replyTo:7930509717 -->\n',
   '@codex fix this',
   'please review this',
   '',

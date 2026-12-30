@@ -249,7 +249,7 @@ It never approves drafts, forks, pull requests that do not target `main`, or cha
 
 Other changes in `.claude/`, such as skills, can be approved.
 
-The review must be a full one. To ask for it, comment exactly `@codex review`. Any other wording that asks for a review, such as `@codex review for typos`, blocks the bot. Deleting or editing that comment does not unblock it. Open a new pull request, or use your bypass.
+The review must be a full one. To ask for it, comment exactly `@codex review`, on GitHub or from Linear. Linear adds a hidden marker to the comment, which the bot accepts. Any other wording that asks for a review, such as `@codex review for typos`, blocks the bot. Deleting or editing that comment does not unblock it. Open a new pull request, or use your bypass.
 
 The bot never approves a pull request from which any comment was deleted. GitHub isn't confirmed to record the deletion of inline comments, so test that below. The bot also never approves a pull request where a comment that ever mentioned `@codex` was edited. Unrelated edits are fine.
 
@@ -258,7 +258,7 @@ A pull request whose base branch was changed is never approved. Open a new pull 
 ### Before merging this feature
 
 1. In [Codex](https://chatgpt.com/codex), connect this repository under the code review settings.
-2. Turn on automatic reviews for it.
+2. Turn on automatic reviews for it. Codex then reviews a pull request when it is opened for review or a draft is marked ready. For one that was already open, comment exactly `@codex review`.
 3. Wait for a finished, clean review on a pull request, then print the comment:
 
 ```bash
