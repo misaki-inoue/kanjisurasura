@@ -246,7 +246,7 @@ It never approves drafts, forks, pull requests that do not target `main`, or cha
 - any `AGENTS.md`, `AGENTS.override.md` or `CLAUDE.md`
 - any `.codex` or `.agents` directory
 - `.claude/hooks/`, `.claude/settings.json` and `.claude/skills/ship-feature/scripts/leak-scan.sh`
-- `architecture/test/codex-approval.test.mjs` and `architecture/test/workflow-policy.test.mjs`
+- `architecture/test/codex-approval.test.mjs`, `architecture/test/leak-scan.test.mjs` and `architecture/test/workflow-policy.test.mjs`
 
 Other changes in `.claude/`, such as skills, can be approved.
 

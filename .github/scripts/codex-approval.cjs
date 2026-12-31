@@ -12,6 +12,7 @@ const PROTECTED_FILES = new Set([
   '.claude/settings.json',
   '.claude/skills/ship-feature/scripts/leak-scan.sh',
   'architecture/test/codex-approval.test.mjs',
+  'architecture/test/leak-scan.test.mjs',
   'architecture/test/workflow-policy.test.mjs'
 ]);
 const HOOKS_DIRECTORY = '.claude/hooks/';
