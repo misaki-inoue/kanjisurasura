@@ -2,9 +2,20 @@
 
 ## What this creates
 
-A private S3 bucket (the site bucket), a CloudFront distribution that serves it over HTTPS, and a Route 53 record that points `kanjisurasura.com` at the distribution. The certificate and hosted zone already exist: Terraform only looks them up (`data`) and never changes them. Terraform does not upload the site files. CI does that.
+The site in two environments, `prod` and `dev`. Each has a private S3 bucket, a CloudFront distribution that serves it over HTTPS, a Route 53 record that points its hostname at the distribution, and a deploy role that only the matching GitHub environment can use. So no AWS keys are stored in GitHub. Terraform does not upload the site files. CI does that.
 
-It also creates the GitHub OIDC provider, which lets AWS trust tokens from GitHub Actions, and a deploy role that only this repository's `prod` environment can use. So no AWS keys are stored in GitHub.
+| | prod | dev | Console screen |
+| --- | --- | --- | --- |
+| Hostname | `kanjisurasura.com` | `dev.kanjisurasura.com` | Route 53 > Hosted zones |
+| Branch and GitHub environment | `main`, `prod` | `dev`, `dev` | None |
+| Site bucket | `kanjisurasura-site` | `kanjisurasura-site-dev` | S3 > Buckets |
+| CloudFront distribution | For `kanjisurasura.com` | For `dev.kanjisurasura.com` | CloudFront > Distributions |
+| Certificate | Already exists. Terraform only looks it up | Terraform creates it and validates it with a DNS record | Certificate Manager, in us-east-1 |
+| Deploy role | `kanjisurasura-deploy-prod` | `kanjisurasura-deploy-dev` | IAM > Roles |
+
+Both share the hosted zone (only looked up), the GitHub OIDC provider (which lets AWS trust tokens from GitHub Actions), the CloudFront cache policy and the state bucket.
+
+The dev site exists only after you [set up the dev site](#set-up-the-dev-site).
 
 ## Files
 
@@ -14,8 +25,10 @@ It also creates the GitHub OIDC provider, which lets AWS trust tokens from GitHu
 | `s3.tf` | The site bucket, its public access block and its bucket policy | S3 > bucket > Permissions |
 | `cloudfront.tf` | The distribution, Origin Access Control, and the lookups for the certificate and cache policy | CloudFront > Create distribution |
 | `dns.tf` | The hosted zone lookup and the alias A record | Route 53 > Hosted zones > Create record |
-| `github.tf` | The GitHub OIDC provider, the deploy role and its policy | IAM > Identity providers, IAM > Roles |
-| `outputs.tf` | Values printed after apply: the site bucket name, distribution ID and deploy role ARN | The details pages where you copy names and IDs |
+| `github.tf` | The GitHub OIDC provider, the prod deploy role and its policy | IAM > Identity providers, IAM > Roles |
+| `dev.tf` | The dev bucket, distribution, certificate and DNS records | S3, CloudFront, Certificate Manager and Route 53 |
+| `github-dev.tf` | The dev deploy role and its policy | IAM > Roles |
+| `outputs.tf` | Values printed after apply: each environment's bucket name, distribution ID and deploy role ARN, and the dev URL | The details pages where you copy names and IDs |
 | `tests/` | Tests that check the wiring with a fake AWS | None |
 | `.terraform.lock.hcl` | The exact provider version. Commit it | None |
 
@@ -95,7 +108,7 @@ cd ~/kanjisurasura/infra
 
 ## Init, plan, apply
 
-Before the first apply, restrict the `prod` environment. It is step 1 of [One-time setup: turn on deploys from GitHub](#one-time-setup-turn-on-deploys-from-github).
+Before the first apply, restrict both GitHub environments: `prod` in step 1 of [One-time setup: turn on deploys from GitHub](#one-time-setup-turn-on-deploys-from-github), and `dev` in [Create and restrict the `dev` environment](#2-create-and-restrict-the-dev-environment).
 
 ```bash
 terraform init
@@ -130,7 +143,7 @@ terraform plan -out=/tmp/site.tfplan
 - `-` destroy
 - `-/+` destroy, then create again
 
-The first plan must say `9 to add, 0 to change, 0 to destroy`, or `8 to add, 0 to change, 0 to destroy` after an import. Stop if it shows a change or a destroy. After an import, a change means another project uses the provider with other settings.
+On a fresh installation, the first plan must say `20 to add, 0 to change, 0 to destroy`, or `19 to add, 0 to change, 0 to destroy` after an import. To add dev to the live site, follow [Set up the dev site](#set-up-the-dev-site) instead. Stop if it shows a change or a destroy. After an import, a change means another project uses the provider with other settings.
 
 Then apply the plan you just read:
 
@@ -142,7 +155,7 @@ The CloudFront step can take several minutes. Press a key now and then, because 
 
 ## First apply only: upload a test page
 
-Skip this once CI deploys the site, because it overwrites the live home page.
+This is for a fresh installation only. Never run it for the live site, or once CI deploys the site, because it overwrites the home page.
 
 ```bash
 echo '<!doctype html><title>kanjisurasura</title><h1>It works</h1>' > /tmp/index.html
@@ -209,16 +222,234 @@ gh variable set AWS_DEPLOY_ENABLED --body true
 - `E2E (deployed site)` in the same run is green too.
 - The CloudFront console shows the distribution on pay-as-you-go, not a flat-rate plan.
 
+## Set up the dev site
+
+This adds `https://dev.kanjisurasura.com` to the live installation. You run every step yourself, in this order. Stop if a result differs from what is written.
+
+On a fresh installation the first apply already creates the dev resources. Do step 2 before that apply, and steps 4 to 7 after `prod` is set up and its first deploy has finished.
+
+### 1. Check the starting state
+
+Until step 6, nobody may push a `dev` branch or run an unreviewed workflow that uses the `dev` environment.
+
+On the Mac, check that there is no `dev` branch and no `dev` environment:
+
+```bash
+git ls-remote --heads origin refs/heads/dev
+gh api repos/misaki-inoue/kanjisurasura/environments --jq '.environments[].name'
+```
+
+The first command must print nothing. The second must not list `dev`.
+
+On the Mac, check that `prod` allows only `main`:
+
+```bash
+gh api repos/misaki-inoue/kanjisurasura/environments/prod/deployment-branch-policies --jq '.branch_policies[].name'
+```
+
+On the Mac, check that deploys are on. Expect `true`, and leave it on:
+
+```bash
+gh variable get AWS_DEPLOY_ENABLED
+```
+
+In CloudShell, follow [Each session: start Terraform in CloudShell](#each-session-start-terraform-in-cloudshell) with the code that holds `dev.tf`. Then connect to the state:
+
+```bash
+terraform init
+```
+
+In CloudShell, check what is in the state:
+
+```bash
+git rev-parse HEAD
+terraform workspace show
+terraform state list
+```
+
+Expect the `default` workspace and the prod resources, including `aws_iam_openid_connect_provider.github`. Stop if the state is empty, resources are missing, or Terraform asks to migrate state. Do not create the state bucket or import the provider again.
+
+### 2. Create and restrict the `dev` environment
+
+Do this before the apply. AWS trusts the environment name, not the branch. Without this rule, any branch in this repository could deploy to dev.
+
+On the Mac:
+
+```bash
+gh api -X PUT repos/misaki-inoue/kanjisurasura/environments/dev -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true'
+gh api -X POST repos/misaki-inoue/kanjisurasura/environments/dev/deployment-branch-policies -f name=dev -f type=branch
+```
+
+On the Mac, check the rule:
+
+```bash
+gh api repos/misaki-inoue/kanjisurasura/environments/dev --jq '.deployment_branch_policy'
+gh api repos/misaki-inoue/kanjisurasura/environments/dev/deployment-branch-policies --jq '.branch_policies[] | [.type, .name] | @tsv'
+```
+
+Expect `custom_branch_policies` `true`, `protected_branches` `false`, and only one rule: `branch`, `dev`. Do not use "Protected branches", because only `main` is protected.
+
+### 3. Plan and apply
+
+In CloudShell:
+
+```bash
+terraform plan -out=/tmp/site.tfplan
+```
+
+Read it as described in [Plan and apply](#plan-and-apply). It must say `11 to add, 0 to change, 0 to destroy`: three S3, two CloudFront, two ACM, two Route 53 and two IAM resources. New outputs are expected. Stop for anything else.
+
+In CloudShell, apply that plan:
+
+```bash
+terraform apply /tmp/site.tfplan
+```
+
+It waits for the certificate and for CloudFront, which can take several minutes. Then check that nothing is left to do:
+
+```bash
+terraform plan
+```
+
+Expect "No changes". In the console, check that the dev certificate is `Issued` in us-east-1 and the dev distribution is deployed. Keep the certificate's CNAME record, because renewal needs it. The dev bucket is empty, so the dev site gives `403` until the first deploy.
+
+### 4. Set the `dev` values
+
+In CloudShell, print the values:
+
+```bash
+terraform output
+```
+
+The role ARN is hidden there. In CloudShell, print it on its own, and do not publish it:
+
+```bash
+terraform output -raw dev_deploy_role_arn
+```
+
+On the Mac, set the secret. Paste the role ARN at the prompt:
+
+```bash
+gh secret set AWS_ROLE_ARN --env dev
+```
+
+On the Mac, set the variables. Use the `dev_cloudfront_distribution_id` output:
+
+```bash
+gh variable set SITE_BUCKET --env dev --body kanjisurasura-site-dev
+gh variable set CLOUDFRONT_DISTRIBUTION_ID --env dev --body "<dev_cloudfront_distribution_id>"
+gh variable set SITE_URL --env dev --body https://dev.kanjisurasura.com
+```
+
+On the Mac, compare `dev` with `prod`:
+
+```bash
+gh secret list --env dev
+gh variable list --env dev
+gh variable list --env prod
+```
+
+`dev` must have the `AWS_ROLE_ARN` secret and three variables that match Terraform. Its bucket and distribution must differ from `prod`.
+
+### 5. Record the prod baseline
+
+This lets you show later that the dev deploy left prod alone. First merge the dev setup into `main`, if you haven't, and wait for its deploy to finish. Then don't merge into `main` until you finish step 7.
+
+In CloudShell, from `infra/`:
+
+```bash
+set -o pipefail
+prod_bucket=$(terraform output -raw site_bucket)
+prod_distribution=$(terraform output -raw cloudfront_distribution_id)
+production_snapshot() {
+  curl -fsS https://kanjisurasura.com/ | sha256sum
+  aws s3api list-objects-v2 --bucket "$prod_bucket" --query 'Contents[].[Key,ETag,Size,LastModified]' --output json | sha256sum
+  aws cloudfront list-invalidations --distribution-id "$prod_distribution" --query 'InvalidationList.Items[].Id' --output json | sha256sum
+}
+production_snapshot
+```
+
+Note the three hashes, check that no command printed an error, and keep the session open. Then check that the dev bucket is empty:
+
+```bash
+aws s3 ls "s3://$(terraform output -raw dev_site_bucket)/"
+```
+
+It must print nothing. If it lists files, find out why before you go on.
+
+### 6. Create the `dev` branch, last
+
+`AWS_DEPLOY_ENABLED` is already on for the whole repository, so a push to `dev` tries to deploy at once. Finish every step above first.
+
+On the Mac, check `main`:
+
+```bash
+git fetch origin main
+git ls-tree --name-only origin/main infra/dev.tf
+git ls-remote --heads origin refs/heads/dev
+```
+
+The second command must print `infra/dev.tf`. The third must print nothing.
+
+On the Mac, create the branch:
+
+```bash
+git push origin refs/remotes/origin/main:refs/heads/dev
+```
+
+### 7. Check the deployment
+
+In the `CI` run for the push to `dev`, check that `Site (Vite build + tests)`, `E2E (built preview)`, `Deploy site (dev)` and `E2E (deployed site)` pass. The deployment URL must be `https://dev.kanjisurasura.com`, and no `Deploy site (prod)` job may run.
+
+In CloudShell, from `infra/`:
+
+```bash
+curl -I http://dev.kanjisurasura.com
+curl -I https://dev.kanjisurasura.com
+curl -I https://kanjisurasura-site-dev.s3.ap-northeast-1.amazonaws.com/index.html
+aws s3 ls "s3://$(terraform output -raw dev_site_bucket)/index.html"
+```
+
+Expect a redirect to `https://`, then `200`, then `403`, then the uploaded `index.html`.
+
+In CloudShell, check prod and Terraform:
+
+```bash
+production_snapshot
+terraform plan
+```
+
+The three hashes must match the baseline, and the plan must say "No changes".
+
+In a browser, open the dev URL. It must stay on the dev hostname and show the practice tiles. Trace the first stroke of `一`, reload, and check that the progress is still there. Note the commit SHA, the CI run link and the result.
+
+If the deploy fails, stop pushing to `dev` and see [If something goes wrong](#if-something-goes-wrong). Don't widen permissions, change `prod` values or turn off `AWS_DEPLOY_ENABLED` to fix dev.
+
+### Day to day with dev
+
+To try a change on dev, merge its feature branch into `dev` and push. On the Mac, with no uncommitted changes:
+
+```bash
+git fetch origin
+git switch dev
+git pull
+git merge "origin/<feature branch>"
+git push origin dev
+```
+
+Never merge `dev` into `main`. A change reaches prod through its own pull request from the feature branch. Progress is saved per hostname, so dev starts empty and does not touch your progress on `kanjisurasura.com`.
+
 ## If something goes wrong
 
 | Problem | What to do |
 | --- | --- |
 | `BucketAlreadyExists` | Another AWS account owns that bucket name. Names are global. Stop and pick a new name with whoever owns the plan. |
 | No matching ACM certificate | Check that the certificate is `Issued` in us-east-1. The lookup may skip some key types, such as ECDSA. |
-| `403` on the site | No `index.html` is uploaded yet, or the object name is wrong. |
+| `403` on the site | No `index.html` is uploaded yet, or the object name is wrong. On dev this is expected until the first deploy. |
+| Apply keeps waiting on `aws_acm_certificate_validation.dev` | The dev certificate is still `Pending validation`. In the `kanjisurasura.com` public hosted zone, check that the CNAME matches the one Certificate Manager (us-east-1) shows. If a record with that name already existed, find out what uses it before you change it. |
 | "Error acquiring the state lock" after a closed session | Make sure no other run is active. Then run `terraform force-unlock <ID>` with the ID from the error. Then run `terraform plan`. A closed session can leave a resource that exists in AWS but not in the state, most likely the CloudFront distribution. If the plan wants to create something you can already see in the console, do not apply. Import it first, for example `terraform import aws_cloudfront_distribution.site <distribution ID>`, then plan again. |
 | `EntityAlreadyExists` for the OIDC provider | The account already has it. Import it as described in [First apply only: check for an existing GitHub provider](#first-apply-only-check-for-an-existing-github-provider), then plan again. |
-| `Not authorized to perform sts:AssumeRoleWithWebIdentity` in CI | The token does not match the trust policy. Check that the job uses the `prod` environment and that the secret holds the `deploy_role_arn` output. Print the current prefix with `gh api repos/misaki-inoue/kanjisurasura/actions/oidc/customization/sub`. It changes if the repository is renamed or moved. |
+| `Not authorized to perform sts:AssumeRoleWithWebIdentity` in CI | The token does not match the trust policy. Check that the job uses the `prod` or `dev` environment, and that the environment's secret holds its own role: `deploy_role_arn` for `prod`, `dev_deploy_role_arn` for `dev`. Print the current prefix with `gh api repos/misaki-inoue/kanjisurasura/actions/oidc/customization/sub`. It changes if the repository is renamed or moved. |
 | `Deploy site (prod)` is skipped | `AWS_DEPLOY_ENABLED` is missing, or it is set on the environment instead of the repository. |
 
 Never edit these resources in the console. The next apply would undo your edit.
