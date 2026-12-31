@@ -1,6 +1,6 @@
 # Option 1: Front-end only, "Tezuka Tap" (Vite vanilla JS + hanzi-writer)
 
-**Pitch:** A single-page, phone-first Vite app with 8 hard-coded 10級 kanji, animated stroke guides, a finger-tracing canvas, a quota progress bar with confetti and XP, then a sentence memorization stage. All state lives in localStorage. No server.
+**Pitch:** A phone-first, single-page Vite app with 8 hard-coded 10級 kanji, animated stroke guides, a finger-tracing canvas, a quota progress bar with confetti and XP, then a sentence memorization stage. All state lives in localStorage. No server.
 
 ## What the viewer will see (demo script)
 1. Open on a phone-width screen. The 10級 level chip, the XP/streak header, and a grid of 8 kanji tiles (一 二 三 日 月 山 川 人) appear. The quota bar reads "0 / 3 today".
