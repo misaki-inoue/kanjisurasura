@@ -1,6 +1,6 @@
 # Option 3: "One-File Kanji" (Shortcut)
 
-**Pitch:** The whole app is one `index.html` with inline CSS/JS and 6 kanji of KanjiVG stroke paths pasted in as a JS object. There is no build step, no npm and no backend.
+**Pitch:** The whole app is one `index.html` with inline CSS/JS and 6 kanji of KanjiVG stroke paths pasted in as a JS object. It has no build step, no npm and no backend.
 
 ## What the viewer will see (demo script)
 1. Phone-width home screen. It shows the level chip "10級", a level selector (only 10級 is filled in, the others are greyed out), a grid of 6 kanji tiles (一 二 三 日 山 人), a daily-quota stepper (1-6, default 3), a progress bar "0/3", and a streak and XP counter.
