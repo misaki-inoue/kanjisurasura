@@ -1,7 +1,7 @@
 # Option 2: Thin full stack
 
 ## Name & pitch
-**Kakikata Express** - a tiny Express server holds the kanji, sentences and your progress in local JSON files, and serves the phone-first UI, so quota, XP and streak really save server-side and survive a refresh or a different device on the same Wi-Fi.
+**Kakikata Express** - a small Express server holds the kanji, sentences and your progress in local JSON files, and serves the phone-first UI, so quota, XP and streak really save server-side and survive a refresh or a different device on the same Wi-Fi.
 
 ## What the viewer will see (demo script)
 1. Open http://localhost:3000 on a phone (or desktop mobile emulation). Home shows the 10級 level chip, 8 kanji tiles, a daily-quota progress bar (0/5), XP and a streak flame.
