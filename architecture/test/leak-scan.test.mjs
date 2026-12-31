@@ -64,7 +64,8 @@ test('says when no private email is configured', (t) => {
   stage('nothing personal\n');
   const { status, output } = scan();
   assert.equal(status, 0);
-  assert.match(output, /leakscan\.privateEmail is not set/);
+  assert.match(output, /^WARN +private email check is off +leakscan\.privateEmail is not set/m);
+  assert.doesNotMatch(output, /leak-scan: clean/);
 });
 
 test('still blocks a personal user.email in files', (t) => {
@@ -78,6 +79,7 @@ test('blocks the next commit when its author or committer is not noreply', (t) =
   const { scan } = sandbox(t);
   assert.equal(scan().status, 0);
   assertBlocked(scan([], { GIT_AUTHOR_EMAIL: PERSONAL }), /^BLOCK author email not noreply +next commit$/m);
+  assert.match(scan([], { GIT_AUTHOR_EMAIL: PERSONAL }).output, /commit again/);
   assertBlocked(scan([], { GIT_COMMITTER_EMAIL: PERSONAL }), /^BLOCK committer email not noreply +next commit$/m);
 });
 
@@ -88,6 +90,7 @@ test('blocks a range with a personal author or committer, even in empty commits'
     const sha = git(['rev-parse', '--short', 'HEAD']);
     commit();
     assertBlocked(scan([`${base}..HEAD`]), new RegExp(`^BLOCK ${role} email not noreply +commit ${sha}$`, 'm'));
+    assert.match(scan([`${base}..HEAD`]).output, /if they are unpushed/);
     assert.equal(scan(['HEAD~1..HEAD']).status, 0);
   }
 });

@@ -80,7 +80,7 @@ if [ -n "$git_email" ] && ! is_noreply "$git_email"; then
 fi
 private_emails=$(git config --get-all leakscan.privateEmail | grep -v '^[[:space:]]*$' || true)
 if [ -z "$private_emails" ]; then
-  echo "leak-scan: leakscan.privateEmail is not set, so your personal email can't be blocked in files (setup: .claude/hooks/git-pre-commit.sh)."
+  report WARN "private email check is off" "leakscan.privateEmail is not set (setup: .claude/hooks/git-pre-commit.sh)"
 else
   while read -r private_email; do
     scan_email "your private email" "$private_email"
@@ -115,7 +115,11 @@ fi
 report BLOCK "author email not noreply" "$bad_authors"
 report BLOCK "committer email not noreply" "$bad_committers"
 if [ -n "$bad_authors$bad_committers" ]; then
-  echo "leak-scan: set user.email to your GitHub noreply address, then redo unpushed commits (git commit --amend --reset-author)."
+  if [ -n "$range" ]; then
+    echo "leak-scan: redo the listed commits with your GitHub noreply address if they are unpushed (git commit --amend --reset-author for the latest one). If they are already pushed, don't rewrite them; tell the repo owner."
+  else
+    echo "leak-scan: set user.email to your GitHub noreply address, unset any GIT_AUTHOR_EMAIL or GIT_COMMITTER_EMAIL, and commit again. If you are amending an unpushed commit, add --reset-author."
+  fi
 fi
 if [ -n "${HOME:-}" ] && [ "$HOME" != "/" ]; then
   hits=$(printf '%s\n' "$added" | grep -F -- "$HOME" | cut -d: -f1,2 || true)

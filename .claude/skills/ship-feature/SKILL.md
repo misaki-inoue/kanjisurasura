@@ -174,7 +174,7 @@ For each plan step, one at a time (they share one worktree, so never in parallel
 2. **Check its work.** Read `git diff` yourself: is it what the step asked for, within scope, with no stray files? This is a quick scope check, not a full review (stage 8 does that). If the step is wrong or the implementer reported `blocked`, send it back once with specific feedback. If it fails a second time, give the step to a `feature-implementer` with `model: "opus"`. If the plan itself is wrong, go back to the planner.
 3. **Stage** files by name. Check `git status --short` and `git diff --cached --stat`.
 4. **Comment check**: `python3 $TOOLS/hooks/no-new-comments.py --staged`. Exit 1 means remove the listed comments (do it yourself or send it back) and stage again.
-5. **Leak scan**: `bash $TOOLS/skills/ship-feature/scripts/leak-scan.sh`. `BLOCK` means fix it before committing (move the value to ignored config or env, use a placeholder, or unstage the file). If it blocks the author or committer email, set `user.email` to the GitHub noreply address and redo the unpushed commit with `git commit --amend --reset-author`; never rewrite pushed commits. `WARN` means look at each hit and decide. If `gitleaks` is installed, also run `gitleaks git --staged --redact` (`gitleaks protect --staged --redact` on older versions).
+5. **Leak scan**: `bash $TOOLS/skills/ship-feature/scripts/leak-scan.sh`. `BLOCK` means fix it before committing (move the value to ignored config or env, use a placeholder, or unstage the file). If it blocks the next commit's author or committer email, set `user.email` to the GitHub noreply address, unset any `GIT_AUTHOR_EMAIL` or `GIT_COMMITTER_EMAIL`, and commit normally. `WARN` means look at each hit and decide. If `gitleaks` is installed, also run `gitleaks git --staged --redact` (`gitleaks protect --staged --redact` on older versions).
 6. **Commit** in the repo's message style: what changed and why.
 7. Tick the step in `brief.md`.
 
@@ -184,7 +184,7 @@ Push in batches through the push protocol: after every 2–4 commits, or when pr
 
 Before every `git push`:
 
-1. `python3 $TOOLS/hooks/no-new-comments.py --range origin/feat/<slug>..HEAD` and `bash $TOOLS/skills/ship-feature/scripts/leak-scan.sh origin/feat/<slug>..HEAD` must both pass.
+1. `python3 $TOOLS/hooks/no-new-comments.py --range origin/feat/<slug>..HEAD` and `bash $TOOLS/skills/ship-feature/scripts/leak-scan.sh origin/feat/<slug>..HEAD` must both pass. If the scan blocks a commit's author or committer email, redo that commit with the noreply address while it is unpushed; if it was already pushed, don't rewrite it, tell the user.
 2. Run the `security-review` skill. If it isn't available, use a `general-purpose` subagent with `model: "opus"` to review `git diff origin/<default>...HEAD` for leaked secrets, personal data, injection, auth or permission problems, unsafe deserialization, and risky dependency or CI changes, with file:line and severity for each finding.
 3. Fix real findings in new commits (through steps 1–6 above), then go back to 1. Log findings you dismissed, with the reason, in `$NOTES/review-log.md`.
 4. Push.
