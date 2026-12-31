@@ -39,11 +39,13 @@ const listFiles = (root, dir, exts, skip = []) => {
 };
 
 const IMPORT_RE =
-  /import\s+(?:([\w$]+)\s*,?\s*)?(?:\{([^}]*)\}\s*)?(?:\*\s+as\s+([\w$]+)\s*)?from\s+['"]([^'"]+)['"]|import\s+['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)|require\(\s*['"]([^'"]+)['"]\s*\)/g;
+  /import\s+(?:([\w$]+)\s*,?\s*)?(?:\{([^}]*)\}\s*)?(?:\*\s+as\s+([\w$]+)\s*)?from\s+['"]([^'"]+)['"]|import\s+['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)|(?:require|createRequire\(\s*(?:import\.meta\.url|__filename)\s*\))\(\s*['"]([^'"]+)['"]\s*\)/g;
+
+const dropCommentLines = (t) => t.replace(/^[ \t]*\/\/.*$/gm, '');
 
 function parseImports(text) {
   const out = [];
-  for (const m of text.matchAll(IMPORT_RE)) {
+  for (const m of dropCommentLines(text).matchAll(IMPORT_RE)) {
     const spec = m[4] || m[5] || m[6] || m[7];
     const names = [];
     if (m[1]) names.push(m[1]);
@@ -55,6 +57,16 @@ function parseImports(text) {
     out.push({ spec, names, sideEffect: !!m[5] });
   }
   return out;
+}
+
+const HERE_RE = /(?:const|let|var)\s+([\w$]+)\s*=\s*(?:(?:path\.)?dirname\(\s*fileURLToPath\(\s*import\.meta\.url\s*\)\s*\)|import\.meta\.dirname)\s*(?:;|$)/gm;
+const READ_RE = /readFileSync\(\s*(?:path\.)?join\(\s*([\w$.]+)\s*,\s*['"]([^'"\/\\]+)['"]\s*\)\s*[,)]/g;
+
+function parseSiblingReads(text) {
+  const code = dropCommentLines(text);
+  const builtins = /(?:const|let|var)\s+__dirname\b/.test(code) ? ['import.meta.dirname'] : ['__dirname', 'import.meta.dirname'];
+  const dirs = new Set([...builtins, ...[...code.matchAll(HERE_RE)].map((m) => m[1])]);
+  return unique([...code.matchAll(READ_RE)].filter((m) => dirs.has(m[1])).map((m) => m[2]));
 }
 
 const pkgName = (spec) => (spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0]);
@@ -327,6 +339,10 @@ export function extract(root, config) {
           const target = resolveRel(f, imp.spec);
           if (target) rel(from, fileComp.get(target).id, 'Imports');
         }
+      }
+      for (const name of parseSiblingReads(fileComp.get(f).text)) {
+        const target = fileComp.get(posix.join(posix.dirname(f), name));
+        if (target) rel(from, target.id, 'Reads');
       }
     }
   }

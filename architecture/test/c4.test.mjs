@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { extract } from '../extract.mjs';
 import { diffModels } from '../diff.mjs';
 import { R, interactivePage, staticPages, safeJson } from '../pages.mjs';
 import { summaryMarkdown } from '../summary.mjs';
 import { assertEdgesClear } from './geometry.mjs';
+import { writeFixture } from './plan5-fixture.mjs';
 
 const config = {
   system: { id: 'sys', name: 'Demo', desc: 'Demo system' },
@@ -196,6 +198,82 @@ test('GitHub Pages serves the app only when its workflow builds it', () => {
     const redirect = keysFor('cp redirect.html _site/index.html');
     assert.ok(redirect.includes('ci/pages>github-pages'));
     assert.ok(!redirect.includes('github-pages>spa'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const HERE = 'const here = dirname(fileURLToPath(import.meta.url));\n';
+
+function toolRels(files) {
+  const root = writeFixture(Object.fromEntries(Object.entries(files).map(([name, text]) => [`tools/${name}`, text])), 'c4-tools-');
+  try {
+    const m = extract(root, { system: { id: 'sys', name: 'Demo', desc: '' }, tooling: [{ id: 'tools', name: 'Tools', dir: 'tools' }] });
+    return m.rels.map((r) => `${r.key} ${r.label}`).sort();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('links tooling modules to files they require', () => {
+  const rels = toolRels({
+    'direct.mjs': "const R = createRequire(import.meta.url)('./lib.cjs');\n",
+    'named.mjs': "const require = createRequire(import.meta.url);\nconst R = require('./lib.cjs');\n",
+    'plain.cjs': "const R = require('./lib');\n",
+    'other.mjs': "const R = createRequire(somewhere)('./lib.cjs');\n// createRequire(import.meta.url)('./lib.cjs')\n",
+    'inline.mjs': "const s = ' // '; const R = require('./lib.cjs');\n",
+    'lib.cjs': 'module.exports = {};\n'
+  });
+  assert.deepEqual(rels, ['tools/direct>tools/lib Imports', 'tools/inline>tools/lib Imports', 'tools/named>tools/lib Imports', 'tools/plain>tools/lib Imports']);
+});
+
+test('links tooling modules to files next to them that they read', () => {
+  const rels = toolRels({
+    'esm.mjs': `${HERE}readFileSync(join(here, 'view.js'), 'utf8');\n`,
+    'cjs.cjs': "fs.readFileSync(path.join(__dirname, 'view.js'));\n",
+    'both.mjs': `${HERE}readFileSync(join(here, 'lib.cjs'), 'utf8');\ncreateRequire(import.meta.url)('./lib.cjs');\n`,
+    'lib.cjs': 'module.exports = {};\n',
+    'view.js': 'show();\n',
+    'sub/view.js': 'show();\n',
+    'inline.mjs': `${HERE}const s = ' // '; readFileSync(join(here, 'view.js'));\n`,
+    'esmdir.mjs': "const __dirname = dirname(fileURLToPath(import.meta.url));\nreadFileSync(join(__dirname, 'view.js'));\n"
+  });
+  assert.deepEqual(rels, ['tools/both>tools/lib Imports', 'tools/cjs>tools/view Reads', 'tools/esm>tools/view Reads', 'tools/esmdir>tools/view Reads', 'tools/inline>tools/view Reads']);
+});
+
+test('does not guess at reads it cannot place next to the module', () => {
+  const rels = toolRels({
+    'a.mjs': `${HERE}const root = process.cwd();
+readFileSync(join(root, 'view.js'));
+readFileSync(join(here, name));
+readFileSync(join(here, 'sub', 'view.js'));
+readFileSync(join(here, 'sub/view.js'));
+readFileSync(join(here, 'view'));
+readFileSync(join(here, 'notes.txt'));
+readFileSync(join(here, 'a.mjs'));
+// readFileSync(join(here, 'view.js'));
+`,
+    'b.mjs': "const here = resolve('elsewhere');\nreadFileSync(join(here, 'view.js'));\n",
+    'c.mjs': "const __dirname = path.resolve();\nreadFileSync(path.join(__dirname, 'view.js'));\n",
+    'notes.txt': 'notes\n',
+    'view.js': 'show();\n'
+  });
+  assert.deepEqual(rels, []);
+});
+
+test('the model of this repository links pages.mjs to render.cjs and viewer.js', () => {
+  const root = fileURLToPath(new URL('../..', import.meta.url));
+  const model = diffModels(null, extract(root, JSON.parse(readFileSync(join(root, 'architecture/c4.config.json'), 'utf8'))));
+  const from = model.rels.filter((r) => r.from === 'architecture/pages').map((r) => `${r.to} ${r.label}`).sort();
+  assert.deepEqual(from, ['architecture/render Imports', 'architecture/viewer Reads']);
+  assertEdgesClear(R.buildView(model, 'c:architecture'));
+});
+
+test('links app source files through createRequire too', () => {
+  const root = fixture();
+  try {
+    writeFileSync(join(root, 'app/src/loader.js'), "const D = createRequire(import.meta.url)('./data.js');\n");
+    assert.ok(extract(root, config).rels.some((r) => r.key === 'spa/loader>spa/data' && r.label === 'Imports'));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
