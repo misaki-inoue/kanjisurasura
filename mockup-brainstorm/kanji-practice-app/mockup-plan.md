@@ -37,9 +37,8 @@ Choose **Option 1**. The pinned `hanzi-writer-data-jp@0.0.1` gives correct Japan
 
 **Stack:** Vite (vanilla template), plain JS/CSS/SVG, `hanzi-writer-data-jp@0.0.1` (**stroke data only**: the `hanzi-writer` library isn't needed because nothing is animated), `canvas-confetti`. localStorage key `kbh:v1`. Nothing needs native compilation.
 
-**Setup and run**
+**Setup and run** (from the repository root)
 ```bash
-cd /Users/hiyumi2001/Projects/kanji-by-hand
 npm create vite@latest kanji-app -- --template vanilla   # answer "No" if asked to install/start now
 cd kanji-app
 npm install
