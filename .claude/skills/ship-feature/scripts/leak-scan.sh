@@ -7,6 +7,7 @@
 # Prints file:line and the rule that matched, never the matched text itself, so secrets
 # don't end up in logs or transcripts. Exit 0 = clean, 1 = blocking finding, 2 = usage error.
 set -u
+export LC_ALL=C
 
 range="${1:-}"
 case "$range" in
@@ -24,11 +25,12 @@ git rev-parse --git-dir >/dev/null 2>&1 || { echo "leak-scan: not in a git repos
 files=$(git diff --name-only --diff-filter=ACMR "${diff_args[@]}") || exit 2
 
 # Added lines as "file:line:text". -U0 means every "+" line is new content.
-added=$(git diff -U0 --no-color --no-ext-diff --diff-filter=ACMR "${diff_args[@]}" | awk '
-  /^\+\+\+ / { file = substr($0, 7); next }
-  /^@@/      { match($0, /\+[0-9]+/); line = substr($0, RSTART + 1, RLENGTH - 1) - 1; next }
-  /^\+/      { line++; print file ":" line ":" substr($0, 2); next }
-')
+added=$(set -o pipefail; git diff -U0 --no-color --no-ext-diff --diff-filter=ACMR "${diff_args[@]}" | awk '
+  /^diff --git /        { in_hunk = 0; next }
+  !in_hunk && /^\+\+\+ / { file = substr($0, 7); next }
+  /^@@/                 { in_hunk = 1; match($0, /\+[0-9]+/); line = substr($0, RSTART + 1, RLENGTH - 1) - 1; next }
+  /^\+/                 { line++; print file ":" line ":" substr($0, 2); next }
+') || { echo "leak-scan: could not read the diff" >&2; exit 2; }
 
 block=0
 warn=0

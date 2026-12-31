@@ -58,6 +58,22 @@ test('blocks every private email in files without printing it', (t) => {
   assertBlocked(scan(), /^BLOCK your private email +notes\.txt:2$/m);
 });
 
+test('scans added lines that look like diff file headers', (t) => {
+  const { git, scan, stage } = sandbox(t);
+  git(['config', 'leakscan.privateEmail', PERSONAL]);
+  stage(`first\n++ ${PERSONAL}\n${PERSONAL}\n`);
+  const result = scan();
+  assertBlocked(result, /^BLOCK your private email +notes\.txt:2$/m);
+  assert.match(result.output, /^BLOCK your private email +notes\.txt:3$/m);
+});
+
+test('keeps scanning after bytes that are not valid UTF-8', (t) => {
+  const { git, scan, stage } = sandbox(t);
+  git(['config', 'leakscan.privateEmail', PERSONAL]);
+  stage(Buffer.concat([Buffer.from([0x93, 0xfa, 0x0a]), Buffer.from(`${PERSONAL}\n`)]));
+  assertBlocked(scan([], { LC_ALL: 'en_US.UTF-8' }), /^BLOCK your private email +notes\.txt:2$/m);
+});
+
 test('says when no private email is configured', (t) => {
   const { git, scan, stage } = sandbox(t);
   git(['config', 'leakscan.privateEmail', '']);
