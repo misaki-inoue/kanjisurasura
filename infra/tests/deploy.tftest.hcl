@@ -110,3 +110,78 @@ run "only_prod_jobs_can_deploy_and_only_the_site" {
     error_message = "The deploy role may only list, write and delete site files and invalidate the site distribution."
   }
 }
+
+run "only_dev_jobs_can_deploy_and_only_the_dev_site" {
+  assert {
+    condition = (
+      aws_iam_role.deploy_dev.name == "kanjisurasura-deploy-dev" &&
+      aws_iam_role_policy.deploy_dev.name == "deploy-site" &&
+      aws_iam_role_policy.deploy_dev.role == aws_iam_role.deploy_dev.name
+    )
+    error_message = "The dev deploy policy must be attached to the dev deploy role."
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role.deploy_dev.assume_role_policy) == {
+      Version = "2012-10-17"
+      Statement = [{
+        Sid       = "AllowDevDeployJobs"
+        Effect    = "Allow"
+        Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
+        Action    = "sts:AssumeRoleWithWebIdentity"
+        Condition = {
+          StringEquals = {
+            "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+            "token.actions.githubusercontent.com:sub" = "repo:misaki-inoue@134610121/kanjisurasura@1484225328:environment:dev"
+          }
+        }
+      }]
+    }
+    error_message = "Only jobs in this repository's dev environment may assume the dev deploy role."
+  }
+
+  assert {
+    condition = merge(jsondecode(aws_iam_role_policy.deploy_dev.policy), {
+      Statement = [
+        for s in jsondecode(aws_iam_role_policy.deploy_dev.policy).Statement :
+        merge(s, { Action = sort(flatten([s.Action])) })
+      ]
+      }) == {
+      Version = "2012-10-17"
+      Statement = [
+        {
+          Sid      = "ListSiteBucket"
+          Effect   = "Allow"
+          Action   = tolist(["s3:ListBucket"])
+          Resource = aws_s3_bucket.dev.arn
+        },
+        {
+          Sid      = "WriteSiteFiles"
+          Effect   = "Allow"
+          Action   = tolist(["s3:DeleteObject", "s3:PutObject"])
+          Resource = "${aws_s3_bucket.dev.arn}/*"
+        },
+        {
+          Sid      = "InvalidateSiteCache"
+          Effect   = "Allow"
+          Action   = tolist(["cloudfront:CreateInvalidation"])
+          Resource = aws_cloudfront_distribution.dev.arn
+        },
+      ]
+    }
+    error_message = "The dev deploy role may only list, write and delete dev site files and invalidate the dev distribution."
+  }
+
+  assert {
+    condition = (
+      aws_s3_bucket.dev.arn != aws_s3_bucket.site.arn &&
+      aws_cloudfront_distribution.dev.arn != aws_cloudfront_distribution.site.arn
+    )
+    error_message = "Dev and prod must not share a bucket or distribution."
+  }
+
+  assert {
+    condition     = output.dev_deploy_role_arn == aws_iam_role.deploy_dev.arn
+    error_message = "The dev_deploy_role_arn output must be the dev deploy role."
+  }
+}

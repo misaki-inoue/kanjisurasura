@@ -21,3 +21,8 @@ output "dev_cloudfront_distribution_id" {
 output "dev_site_url" {
   value = "https://dev.kanjisurasura.com"
 }
+
+output "dev_deploy_role_arn" {
+  value     = aws_iam_role.deploy_dev.arn
+  sensitive = true
+}
