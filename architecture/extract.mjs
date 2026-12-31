@@ -43,7 +43,7 @@ const IMPORT_RE =
 
 function parseImports(text) {
   const out = [];
-  for (const m of stripLineComments(text).matchAll(IMPORT_RE)) {
+  for (const m of text.replace(/^[ \t]*\/\/.*$/gm, '').matchAll(IMPORT_RE)) {
     const spec = m[4] || m[5] || m[6] || m[7];
     const names = [];
     if (m[1]) names.push(m[1]);

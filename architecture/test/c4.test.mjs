@@ -221,9 +221,10 @@ test('links tooling modules to files they require', () => {
     'named.mjs': "const require = createRequire(import.meta.url);\nconst R = require('./lib.cjs');\n",
     'plain.cjs': "const R = require('./lib');\n",
     'other.mjs': "const R = createRequire(somewhere)('./lib.cjs');\n// createRequire(import.meta.url)('./lib.cjs')\n",
+    'inline.mjs': "const s = ' // '; const R = require('./lib.cjs');\n",
     'lib.cjs': 'module.exports = {};\n'
   });
-  assert.deepEqual(rels, ['tools/direct>tools/lib Imports', 'tools/named>tools/lib Imports', 'tools/plain>tools/lib Imports']);
+  assert.deepEqual(rels, ['tools/direct>tools/lib Imports', 'tools/inline>tools/lib Imports', 'tools/named>tools/lib Imports', 'tools/plain>tools/lib Imports']);
 });
 
 test('links tooling modules to files next to them that they read', () => {
