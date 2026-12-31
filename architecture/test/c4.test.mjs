@@ -181,3 +181,22 @@ test('no base means no highlights', () => {
     rmSync(a, { recursive: true, force: true });
   }
 });
+
+test('GitHub Pages serves the app only when its workflow builds it', () => {
+  const root = fixture();
+  const pagesWorkflow = (step) => `name: Pages\non:\n  push:\njobs:\n  deploy:\n    runs-on: x\n    steps:\n      - run: ${step}\n      - uses: actions/deploy-pages@v5\n`;
+  const keysFor = (step) => {
+    writeFileSync(join(root, '.github/workflows/pages.yml'), pagesWorkflow(step));
+    return extract(root, config).rels.map((r) => r.key);
+  };
+  try {
+    const app = keysFor('npm run build');
+    assert.ok(app.includes('ci/pages>github-pages'));
+    assert.ok(app.includes('github-pages>spa'));
+    const redirect = keysFor('cp redirect.html _site/index.html');
+    assert.ok(redirect.includes('ci/pages>github-pages'));
+    assert.ok(!redirect.includes('github-pages>spa'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

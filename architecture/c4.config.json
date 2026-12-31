@@ -48,6 +48,11 @@
       "from": "learner",
       "to": "dns",
       "label": "Looks up the site name in"
+    },
+    {
+      "from": "github-pages",
+      "to": "cdn",
+      "label": "Redirects visitors to"
     }
   ],
   "overrides": {
@@ -74,7 +79,7 @@
       "desc": "Source of the build tool, the confetti library and the stroke data package."
     },
     "github-pages": {
-      "desc": "Hosts the static build."
+      "desc": "Redirects old github.io links to kanjisurasura.com."
     },
     "spa/state": {
       "desc": "Progress, daily set and settings, persisted in localStorage."

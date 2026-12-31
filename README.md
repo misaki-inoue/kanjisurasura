@@ -12,9 +12,9 @@ A phone-first web app for practicing handwritten kanji by 漢検 (Kanji Kentei) 
 
 ## Live demo
 
-https://misaki-inoue.github.io/kanjisurasura/ (open it on your phone). Every push to `main` redeploys it through GitHub Actions (`.github/workflows/deploy.yml`).
+https://kanjisurasura.com (open it on your phone). CI deploys it on every push to `main`. The setup is in [`infra/README.md`](infra/README.md).
 
-The AWS deployment serves the same app at https://kanjisurasura.com. CI publishes it on every push to `main` once the setup in [`infra/README.md`](infra/README.md) is done.
+The old address, https://misaki-inoue.github.io/kanjisurasura/, redirects there. Progress saved in your browser at the old address does not carry over.
 
 ## Run locally
 
@@ -25,6 +25,23 @@ npm run dev        # copies stroke data to public/strokes, then starts Vite on a
 ```
 
 Open http://localhost:5173 (use your browser's phone emulation), or open the "Network" URL that Vite prints on a phone on the same Wi-Fi.
+
+## End-to-end tests
+
+The suite is in `e2e/` and uses pytest-playwright. CI runs it against the built preview and, after a deploy, against the live site.
+
+```bash
+cd kanji-app && npm ci && npm run build
+cd ../e2e && uv sync && uv run playwright install chromium && uv run pytest
+```
+
+To test a deployed site, run this from `e2e/`:
+
+```bash
+uv run pytest --base-url https://kanjisurasura.com
+```
+
+The test browser does not run on macOS 12, where only `uv run pytest --collect-only` works. A failed CI run uploads its traces as `e2e-preview-results` or `e2e-live-results`. Open one with `uv run playwright show-trace <trace.zip>`.
 
 ## Architecture model (C4)
 

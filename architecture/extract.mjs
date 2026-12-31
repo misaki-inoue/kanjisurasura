@@ -306,7 +306,7 @@ export function extract(root, config) {
       if (/npm (ci|install)\b/.test(w.text) && hasNpm) rel(id, 'npm', 'Installs dependencies from');
       if (w.text.includes('deploy-pages') && hasPages) {
         rel(id, 'github-pages', 'Deploys to');
-        if (hasSpa) rel('github-pages', 'spa', 'Serves');
+        if (hasSpa && /npm run build\b/.test(w.text)) rel('github-pages', 'spa', 'Serves');
       }
       for (const m of w.text.matchAll(/node\s+([\w./-]+\.(?:mjs|cjs|js))/g)) {
         const f = m[1].replace(/^\.\//, '');
