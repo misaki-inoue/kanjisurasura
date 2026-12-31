@@ -86,8 +86,10 @@ Then, if there is a PR, post your report on it yourself:
    severity, finding, decision, fix commit or dismissal reason).
 2. The comment is published, so clean it first. Use repo-relative paths, and
    remove home-directory paths, email addresses, secret values, private URLs and
-   quotes from private specs. Search the file for $HOME and for the output of
-   `git config user.email`; there must be no matches.
+   quotes from private specs. Search the file, ignoring case, for $HOME, the
+   output of `git config user.email` and each value of
+   `git config --get-all leakscan.privateEmail`; there must be no matches. Don't
+   print those values.
 3. gh pr comment <number> --body-file <notes>/gate-comment.md
 Post a new comment on every run, whatever the verdict, and don't edit earlier
 ones. Return the comment URL, or the reason it wasn't posted.

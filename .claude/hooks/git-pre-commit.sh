@@ -4,7 +4,8 @@
 #
 #   1. gitleaks       - broad secret detection (~150 rules), staged changes only
 #   2. git-secrets    - AWS keys and any patterns registered with `git secrets --add`
-#   3. leak-scan.sh   - credential files, your git email, your home folder path
+#   3. leak-scan.sh   - credential files, your private emails, your home folder path, and a commit
+#                       author or committer that isn't a GitHub noreply address
 #   4. no-new-comments.py - house rule: no new code comments or docstrings
 #
 # Bypassing with `git commit --no-verify` is denied for Claude in .claude/settings.json.
@@ -15,6 +16,9 @@
 #   2. git secrets --install && git secrets --register-aws
 #   3. Replace .git/hooks/pre-commit with a wrapper that runs: exec bash .claude/hooks/git-pre-commit.sh "$@"
 #      (keep the commit-msg and prepare-commit-msg hooks git-secrets installed).
+#   4. Set user.email to your GitHub noreply address (listed at github.com/settings/emails), then run
+#      git config --global --add leakscan.privateEmail <your personal address>
+#      once per address to block. Keep these values out of the repo.
 set -u
 
 root=$(git rev-parse --show-toplevel)
@@ -39,10 +43,6 @@ check() {
     failed+=("$name")
   fi
 }
-
-if git diff --cached --quiet; then
-  exit 0
-fi
 
 if command -v gitleaks >/dev/null 2>&1; then
   check gitleaks gitleaks git --pre-commit --staged --redact --no-banner --log-level warn "$root"
