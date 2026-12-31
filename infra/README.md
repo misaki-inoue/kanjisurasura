@@ -226,7 +226,7 @@ gh variable set AWS_DEPLOY_ENABLED --body true
 
 This adds `https://dev.kanjisurasura.com` to the live installation. You run every step yourself, in this order. Stop if a result differs from what is written.
 
-On a fresh installation the first apply already creates the dev resources. Do step 2 before that apply, and steps 4, 6 and 7 after `prod` is set up.
+On a fresh installation the first apply already creates the dev resources. Do step 2 before that apply, and steps 4 to 7 after `prod` is set up and its first deploy has finished.
 
 ### 1. Check the starting state
 
