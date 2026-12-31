@@ -234,9 +234,11 @@ test('links tooling modules to files next to them that they read', () => {
     'both.mjs': `${HERE}readFileSync(join(here, 'lib.cjs'), 'utf8');\ncreateRequire(import.meta.url)('./lib.cjs');\n`,
     'lib.cjs': 'module.exports = {};\n',
     'view.js': 'show();\n',
-    'sub/view.js': 'show();\n'
+    'sub/view.js': 'show();\n',
+    'inline.mjs': `${HERE}const s = ' // '; readFileSync(join(here, 'view.js'));\n`,
+    'esmdir.mjs': "const __dirname = dirname(fileURLToPath(import.meta.url));\nreadFileSync(join(__dirname, 'view.js'));\n"
   });
-  assert.deepEqual(rels, ['tools/both>tools/lib Imports', 'tools/cjs>tools/view Reads', 'tools/esm>tools/view Reads']);
+  assert.deepEqual(rels, ['tools/both>tools/lib Imports', 'tools/cjs>tools/view Reads', 'tools/esm>tools/view Reads', 'tools/esmdir>tools/view Reads', 'tools/inline>tools/view Reads']);
 });
 
 test('does not guess at reads it cannot place next to the module', () => {
@@ -252,6 +254,7 @@ readFileSync(join(here, 'a.mjs'));
 // readFileSync(join(here, 'view.js'));
 `,
     'b.mjs': "const here = resolve('elsewhere');\nreadFileSync(join(here, 'view.js'));\n",
+    'c.mjs': "const __dirname = path.resolve();\nreadFileSync(path.join(__dirname, 'view.js'));\n",
     'notes.txt': 'notes\n',
     'view.js': 'show();\n'
   });

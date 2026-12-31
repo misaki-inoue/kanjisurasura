@@ -41,9 +41,11 @@ const listFiles = (root, dir, exts, skip = []) => {
 const IMPORT_RE =
   /import\s+(?:([\w$]+)\s*,?\s*)?(?:\{([^}]*)\}\s*)?(?:\*\s+as\s+([\w$]+)\s*)?from\s+['"]([^'"]+)['"]|import\s+['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)|(?:require|createRequire\(\s*(?:import\.meta\.url|__filename)\s*\))\(\s*['"]([^'"]+)['"]\s*\)/g;
 
+const dropCommentLines = (t) => t.replace(/^[ \t]*\/\/.*$/gm, '');
+
 function parseImports(text) {
   const out = [];
-  for (const m of text.replace(/^[ \t]*\/\/.*$/gm, '').matchAll(IMPORT_RE)) {
+  for (const m of dropCommentLines(text).matchAll(IMPORT_RE)) {
     const spec = m[4] || m[5] || m[6] || m[7];
     const names = [];
     if (m[1]) names.push(m[1]);
@@ -61,8 +63,9 @@ const HERE_RE = /(?:const|let|var)\s+([\w$]+)\s*=\s*(?:(?:path\.)?dirname\(\s*fi
 const READ_RE = /readFileSync\(\s*(?:path\.)?join\(\s*([\w$.]+)\s*,\s*['"]([^'"\/\\]+)['"]\s*\)\s*[,)]/g;
 
 function parseSiblingReads(text) {
-  const code = stripLineComments(text);
-  const dirs = new Set(['__dirname', 'import.meta.dirname', ...[...code.matchAll(HERE_RE)].map((m) => m[1])]);
+  const code = dropCommentLines(text);
+  const builtins = /(?:const|let|var)\s+__dirname\b/.test(code) ? ['import.meta.dirname'] : ['__dirname', 'import.meta.dirname'];
+  const dirs = new Set([...builtins, ...[...code.matchAll(HERE_RE)].map((m) => m[1])]);
   return unique([...code.matchAll(READ_RE)].filter((m) => dirs.has(m[1])).map((m) => m[2]));
 }
 
