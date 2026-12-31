@@ -11,7 +11,7 @@ Look first for:
 - Missing authorization, workflow permissions wider than needed, unsafe use of event data (comment, title, branch name, artifact contents), exposed secrets and unsafe deploys. Every push to `main` deploys to production.
 - Changes that weaken the approval logic (`.github/`), these review rules (`AGENTS.md`), CI checks or production deploy controls.
 
-Project facts:
+Facts about the project:
 
 - Build the app with `cd kanji-app && npm ci && npm run build`.
 - Test the automation and the architecture model with `node --test architecture/test/*.test.mjs`.
