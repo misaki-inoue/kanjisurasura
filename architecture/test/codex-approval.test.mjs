@@ -384,6 +384,7 @@ const protectedFiles = [
   { filename: 'docs/x.md', previous_filename: '.codex/x.md', status: 'renamed' },
   { filename: 'docs/.agents/x.md', previous_filename: 'docs/x.md', status: 'renamed' },
   { filename: 'architecture/test/codex-approval.test.mjs', status: 'modified' },
+  { filename: 'architecture/test/leak-scan.test.mjs', status: 'modified' },
   { filename: 'architecture/test/workflow-policy.test.mjs', status: 'removed' },
   { filename: '.claude/settings.json', status: 'modified' },
   { filename: '.Claude/hooks/git-pre-commit.sh', status: 'modified' },

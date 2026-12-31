@@ -7,8 +7,13 @@
 # Prints file:line and the rule that matched, never the matched text itself, so secrets
 # don't end up in logs or transcripts. Exit 0 = clean, 1 = blocking finding, 2 = usage error.
 set -u
+export LC_ALL=C
 
 range="${1:-}"
+case "$range" in
+  '' | *..*) ;;
+  *) echo "usage: leak-scan.sh [<base>..<head>]" >&2; exit 2 ;;
+esac
 if [ -n "$range" ]; then
   diff_args=("$range")
 else
@@ -18,17 +23,14 @@ fi
 git rev-parse --git-dir >/dev/null 2>&1 || { echo "leak-scan: not in a git repository" >&2; exit 2; }
 
 files=$(git diff --name-only --diff-filter=ACMR "${diff_args[@]}") || exit 2
-if [ -z "$files" ]; then
-  echo "leak-scan: nothing to scan"
-  exit 0
-fi
 
 # Added lines as "file:line:text". -U0 means every "+" line is new content.
-added=$(git diff -U0 --no-color --no-ext-diff --diff-filter=ACMR "${diff_args[@]}" | awk '
-  /^\+\+\+ / { file = substr($0, 7); next }
-  /^@@/      { match($0, /\+[0-9]+/); line = substr($0, RSTART + 1, RLENGTH - 1) - 1; next }
-  /^\+/      { line++; print file ":" line ":" substr($0, 2); next }
-')
+added=$(set -o pipefail; git diff -U0 --no-color --no-ext-diff --diff-filter=ACMR "${diff_args[@]}" | awk '
+  /^diff --git /        { in_hunk = 0; next }
+  !in_hunk && /^\+\+\+ / { file = substr($0, 7); next }
+  /^@@/                 { in_hunk = 1; match($0, /\+[0-9]+/); line = substr($0, RSTART + 1, RLENGTH - 1) - 1; next }
+  /^\+/                 { line++; print file ":" line ":" substr($0, 2); next }
+') || { echo "leak-scan: could not read the diff" >&2; exit 2; }
 
 block=0
 warn=0
@@ -66,10 +68,60 @@ scan BLOCK "URL with password"     '[a-z][a-z0-9+.-]*://[^/:@[:space:]]+:[^/@[:s
 scan WARN  "secret-like assignment" '(api[_-]?key|secret|token|passw(or)?d|client[_-]?secret|auth)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"'][^"'"'"'[:space:]]{8,}["'"'"']' -i
 
 # 3. Personal info about whoever is running this.
-email=$(git config user.email || true)
-if [ -n "$email" ] && [ "${email%%@users.noreply.github.com}" = "$email" ]; then
-  hits=$(printf '%s\n' "$added" | grep -F -- "$email" | cut -d: -f1,2 || true)
-  report BLOCK "your git email" "$hits"
+is_noreply() {
+  printf '%s\n' "$1" | grep -Eiq '^([^@[:space:]]+@users\.noreply\.github\.com|noreply@github\.com)$'
+}
+scan_email() {
+  local hits
+  hits=$(printf '%s\n' "$added" | grep -iF -- "$2" | cut -d: -f1,2 || true)
+  report BLOCK "$1" "$hits"
+}
+git_email=$(git config user.email || true)
+if [ -n "$git_email" ] && ! is_noreply "$git_email"; then
+  scan_email "your git email" "$git_email"
+fi
+private_emails=$(git config --get-all leakscan.privateEmail | grep -v '^[[:space:]]*$' || true)
+if [ -z "$private_emails" ]; then
+  report WARN "private email check is off" "leakscan.privateEmail is not set (setup: .claude/hooks/git-pre-commit.sh)"
+else
+  while read -r private_email; do
+    scan_email "your private email" "$private_email"
+  done <<<"$private_emails"
+fi
+
+next_commit_email() {
+  local ident
+  ident=$(git var "$1" 2>/dev/null) || return 0
+  ident=${ident##*<}
+  printf '%s\n' "${ident%%>*}"
+}
+commits_without_noreply() {
+  local sha email
+  while read -r sha email; do
+    [ -n "$sha" ] || continue
+    is_noreply "$email" || printf 'commit %s\n' "$sha"
+  done <<<"$1"
+}
+if [ -n "$range" ]; then
+  log_range=${range/.../..}
+  authors=$(git log --no-show-signature --format='%h %ae' "$log_range" --) || exit 2
+  committers=$(git log --no-show-signature --format='%h %ce' "$log_range" --) || exit 2
+  bad_authors=$(commits_without_noreply "$authors")
+  bad_committers=$(commits_without_noreply "$committers")
+else
+  bad_authors=""
+  bad_committers=""
+  is_noreply "$(next_commit_email GIT_AUTHOR_IDENT)" || bad_authors="next commit"
+  is_noreply "$(next_commit_email GIT_COMMITTER_IDENT)" || bad_committers="next commit"
+fi
+report BLOCK "author email not noreply" "$bad_authors"
+report BLOCK "committer email not noreply" "$bad_committers"
+if [ -n "$bad_authors$bad_committers" ]; then
+  if [ -n "$range" ]; then
+    echo "leak-scan: redo the listed commits with your GitHub noreply address if they are unpushed (git commit --amend --reset-author for the latest one). If they are already pushed, don't rewrite them; tell the repo owner."
+  else
+    echo "leak-scan: set user.email to your GitHub noreply address, unset any GIT_AUTHOR_EMAIL or GIT_COMMITTER_EMAIL, and commit again. If you are amending an unpushed commit, add --reset-author."
+  fi
 fi
 if [ -n "${HOME:-}" ] && [ "$HOME" != "/" ]; then
   hits=$(printf '%s\n' "$added" | grep -F -- "$HOME" | cut -d: -f1,2 || true)
