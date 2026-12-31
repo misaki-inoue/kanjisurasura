@@ -40,7 +40,7 @@ function load() {
   }
 }
 function save() {
-  localStorage.setItem(KEY, JSON.stringify(state));
+  localStorage.setItem(KEY, JSON.stringify(defaults()));
 }
 
 const level = () => LEVELS.find((l) => l.id === state.level) || LEVELS[0];
